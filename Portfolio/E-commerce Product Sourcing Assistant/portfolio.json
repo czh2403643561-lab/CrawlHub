@@ -1,0 +1,22 @@
+{
+  "project_name": "E-commerce Product Sourcing Assistant",
+  "product_name": "CrawlHub",
+  "summary": "A local browser extension that helps inspect product pages and prepare structured listing data.",
+  "features": [
+    "Page inspection and downloadable analysis report",
+    "Automatic interactive-element sampling and manual field selection",
+    "Visible product-table extraction for titles, image URLs, and prices",
+    "Local CSV, JSON, and XLSX data generation"
+  ],
+  "technology_stack": ["JavaScript", "HTML", "CSS", "Chrome Extension Manifest V3", "DOM APIs", "Chrome storage", "IndexedDB"],
+  "screenshots": [
+    {"path": "screenshots/01-page-analysis.png", "caption": "Inspecting a fictional English product catalog"},
+    {"path": "screenshots/02-auto-sampling.png", "caption": "Grouping visible page controls automatically"},
+    {"path": "screenshots/03-field-selection.png", "caption": "Selecting a product title field manually"},
+    {"path": "screenshots/04-report-export.png", "caption": "Downloading a structured page-analysis report"}
+  ],
+  "demo_file": "demo/crawlhub-demo.mp4",
+  "public_demo_url": null,
+  "development_status": "Private functional prototype; selected core functions verified on fictional demo data; site-specific workflows pending live validation.",
+  "demo_note": "Live browser capture with a presentation-only English label layer; extension source and logic were not changed."
+}

@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sample Product Catalog | Portfolio Demo</title>
+<style>
+body{font:16px Arial,sans-serif;background:#f4f7fb;color:#17253b;margin:0;padding:28px}main{max-width:1120px;margin:auto}header{background:#12233f;color:white;padding:28px;border-radius:16px;margin-bottom:22px}h1{margin:0 0 7px;font-size:27px}p{margin:0;color:#c9d6e9}.note{background:#e4f4ef;color:#20654c;padding:12px 16px;border-radius:10px;margin:15px 0}table{border-collapse:collapse;width:100%;background:white;box-shadow:0 8px 30px #26364e12;border-radius:14px;overflow:hidden}th,td{text-align:left;border-bottom:1px solid #e9eef5;padding:16px}th{background:#eaf0f8;font-size:13px;text-transform:uppercase;letter-spacing:.06em}tr:last-child td{border:0}.thumb{width:96px;height:76px;background:#edf2f7;border-radius:10px;object-fit:contain}.price{font-weight:bold;color:#126c5a}
+</style>
+<main><header><h1>Sample Product Catalog</h1><p>Fictional listings for a local browser extension demonstration</p></header>
+<div class="note">Demo data only. No customer, supplier, or store information is included.</div>
+<table><thead><tr><th>Product Title</th><th>Product Image</th><th>Price</th><th>Category</th><th>Supplier</th><th>Action</th></tr></thead><tbody>
+<tr><td>Blue Ceramic Mug</td><td><img class="thumb" src="mug.svg" alt="Blue ceramic mug"></td><td class="price">$12.00</td><td>Home & Kitchen</td><td>Sample Studio</td><td><button type="button">View item</button></td></tr>
+<tr><td>Canvas Tote Bag</td><td><img class="thumb" src="tote.svg" alt="Canvas tote bag"></td><td class="price">$18.50</td><td>Accessories</td><td>Sample Studio</td><td><button type="button">View item</button></td></tr>
+<tr><td>Wooden Desk Organizer</td><td><img class="thumb" src="desk.svg" alt="Desk organizer"></td><td class="price">$24.00</td><td>Office</td><td>Sample Studio</td><td><button type="button">View item</button></td></tr>
+</tbody></table></main>
+<script>
+// Keep the synthetic English fixture stable if a separate browser translation add-on is enabled.
+const removeInjectedTranslations=()=>document.querySelectorAll('kiss-translator').forEach(node=>node.remove());
+new MutationObserver(removeInjectedTranslations).observe(document.documentElement,{childList:true,subtree:true});
+removeInjectedTranslations();
+</script></html>

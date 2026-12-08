@@ -1,0 +1,616 @@
+{
+  "schema_version": "1.0",
+  "mode": "analysis",
+  "analysis_scope": "通用页面结构分析，不包含平台专用解析规则",
+  "generated_at": "2026-12-08T12:48:08.429Z",
+  "page": {
+    "url": "http://127.0.0.1:8765/Portfolio/E-commerce%20Product%20Sourcing%20Assistant/demo/sample-products.html",
+    "title": "Sample Product Catalog | Portfolio Demo",
+    "language": "en",
+    "charset": "UTF-8",
+    "viewport": {
+      "width": 1956,
+      "height": 917
+    }
+  },
+  "dom_summary": {
+    "element_count": 56,
+    "max_depth": 8,
+    "tag_counts": {
+      "td": 18,
+      "th": 6,
+      "tr": 4,
+      "style": 3,
+      "div": 3,
+      "img": 3,
+      "button": 3,
+      "script": 3,
+      "meta": 2,
+      "html": 1,
+      "head": 1,
+      "title": 1,
+      "body": 1,
+      "main": 1,
+      "header": 1,
+      "h1": 1,
+      "p": 1,
+      "table": 1,
+      "thead": 1,
+      "tbody": 1
+    },
+    "top_level_elements": [
+      {
+        "tag": "main",
+        "id": null,
+        "class": "",
+        "selector": "html > body > main",
+        "text": "Sample Product Catalog Fictional listings for a local browser extension demonstration Demo data only. No customer, supplier, or store information is included. PRODUCT TITLE PRODUCT IMAGE PRICE CATEGORY SUPPLIER ACTION Blue Ceramic Mug $12.0…"
+      },
+      {
+        "tag": "script",
+        "id": null,
+        "class": "",
+        "selector": "html > body > script",
+        "text": "// Keep the synthetic English fixture stable if a separate browser translation add-on is enabled. const removeInjectedTranslations=()=>document.querySelectorAll('kiss-translator').forEach(node=>node.remove()); new MutationObserver(removeInj…"
+      },
+      {
+        "tag": "div",
+        "id": null,
+        "class": "kt-image-hover-root notranslate",
+        "selector": "html > body > div.kt-image-hover-root.notranslate",
+        "text": ""
+      },
+      {
+        "tag": "script",
+        "id": null,
+        "class": "",
+        "selector": "html > body > script",
+        "text": ""
+      },
+      {
+        "tag": "script",
+        "id": null,
+        "class": "",
+        "selector": "html > body > script",
+        "text": ""
+      }
+    ],
+    "landmark_counts": {
+      "header": 1,
+      "nav": 0,
+      "main": 1,
+      "aside": 0,
+      "footer": 0,
+      "form": 0
+    }
+  },
+  "selected_element": {
+    "source": "manual",
+    "tag": "td",
+    "class": "",
+    "id": null,
+    "selector": "body > main > table > tbody > tr > td",
+    "xpath": "/html[1]/body[1]/main[1]/table[1]/tbody[1]/tr[1]/td[1]",
+    "text": "Blue Ceramic Mug",
+    "possible_field_types": [
+      "text"
+    ],
+    "parent_structure": [
+      {
+        "tag": "tr",
+        "id": null,
+        "class": "",
+        "selector": "html > body > main > table > tbody > tr",
+        "text": "Blue Ceramic Mug $12.00 Home & Kitchen Sample Studio View item"
+      },
+      {
+        "tag": "tbody",
+        "id": null,
+        "class": "",
+        "selector": "html > body > main > table > tbody",
+        "text": "Blue Ceramic Mug $12.00 Home & Kitchen Sample Studio View item Canvas Tote Bag $18.50 Accessories Sample Studio View item Wooden Desk Organizer $24.00 Office Sample Studio View item"
+      },
+      {
+        "tag": "table",
+        "id": null,
+        "class": "",
+        "selector": "html > body > main > table",
+        "text": "PRODUCT TITLE PRODUCT IMAGE PRICE CATEGORY SUPPLIER ACTION Blue Ceramic Mug $12.00 Home & Kitchen Sample Studio View item Canvas Tote Bag $18.50 Accessories Sample Studio View item Wooden Desk Organizer $24.00 Office Sample Studio View item"
+      },
+      {
+        "tag": "main",
+        "id": null,
+        "class": "",
+        "selector": "html > body > main",
+        "text": "Sample Product Catalog Fictional listings for a local browser extension demonstration Demo data only. No customer, supplier, or store information is included. PRODUCT TITLE PRODUCT IMAGE PRICE CATEGORY SUPPLIER ACTION Blue Ceramic Mug $12.0…"
+      },
+      {
+        "tag": "body",
+        "id": null,
+        "class": "",
+        "selector": "html > body",
+        "text": "Sample Product Catalog Fictional listings for a local browser extension demonstration Demo data only. No customer, supplier, or store information is included. PRODUCT TITLE PRODUCT IMAGE PRICE CATEGORY SUPPLIER ACTION Blue Ceramic Mug $12.0…"
+      }
+    ],
+    "nearby_siblings": {
+      "position": 1,
+      "total": 6,
+      "previous": [],
+      "next": [
+        {
+          "tag": "td",
+          "id": null,
+          "class": "",
+          "selector": "body > main > table > tbody > tr > td",
+          "text": ""
+        },
+        {
+          "tag": "td",
+          "id": null,
+          "class": "price",
+          "selector": "body > main > table > tbody > tr > td.price",
+          "text": "$12.00"
+        },
+        {
+          "tag": "td",
+          "id": null,
+          "class": "",
+          "selector": "body > main > table > tbody > tr > td",
+          "text": "Home & Kitchen"
+        }
+      ]
+    },
+    "attributes": [],
+    "selected_at": "2026-12-08T12:47:55.677Z"
+  },
+  "selected_elements": [
+    {
+      "source": "manual",
+      "tag": "td",
+      "class": "",
+      "id": null,
+      "selector": "body > main > table > tbody > tr > td",
+      "xpath": "/html[1]/body[1]/main[1]/table[1]/tbody[1]/tr[1]/td[1]",
+      "text": "Blue Ceramic Mug",
+      "possible_field_types": [
+        "text"
+      ],
+      "parent_structure": [
+        {
+          "tag": "tr",
+          "id": null,
+          "class": "",
+          "selector": "html > body > main > table > tbody > tr",
+          "text": "Blue Ceramic Mug $12.00 Home & Kitchen Sample Studio View item"
+        },
+        {
+          "tag": "tbody",
+          "id": null,
+          "class": "",
+          "selector": "html > body > main > table > tbody",
+          "text": "Blue Ceramic Mug $12.00 Home & Kitchen Sample Studio View item Canvas Tote Bag $18.50 Accessories Sample Studio View item Wooden Desk Organizer $24.00 Office Sample Studio View item"
+        },
+        {
+          "tag": "table",
+          "id": null,
+          "class": "",
+          "selector": "html > body > main > table",
+          "text": "PRODUCT TITLE PRODUCT IMAGE PRICE CATEGORY SUPPLIER ACTION Blue Ceramic Mug $12.00 Home & Kitchen Sample Studio View item Canvas Tote Bag $18.50 Accessories Sample Studio View item Wooden Desk Organizer $24.00 Office Sample Studio View item"
+        },
+        {
+          "tag": "main",
+          "id": null,
+          "class": "",
+          "selector": "html > body > main",
+          "text": "Sample Product Catalog Fictional listings for a local browser extension demonstration Demo data only. No customer, supplier, or store information is included. PRODUCT TITLE PRODUCT IMAGE PRICE CATEGORY SUPPLIER ACTION Blue Ceramic Mug $12.0…"
+        },
+        {
+          "tag": "body",
+          "id": null,
+          "class": "",
+          "selector": "html > body",
+          "text": "Sample Product Catalog Fictional listings for a local browser extension demonstration Demo data only. No customer, supplier, or store information is included. PRODUCT TITLE PRODUCT IMAGE PRICE CATEGORY SUPPLIER ACTION Blue Ceramic Mug $12.0…"
+        }
+      ],
+      "nearby_siblings": {
+        "position": 1,
+        "total": 6,
+        "previous": [],
+        "next": [
+          {
+            "tag": "td",
+            "id": null,
+            "class": "",
+            "selector": "body > main > table > tbody > tr > td",
+            "text": ""
+          },
+          {
+            "tag": "td",
+            "id": null,
+            "class": "price",
+            "selector": "body > main > table > tbody > tr > td.price",
+            "text": "$12.00"
+          },
+          {
+            "tag": "td",
+            "id": null,
+            "class": "",
+            "selector": "body > main > table > tbody > tr > td",
+            "text": "Home & Kitchen"
+          }
+        ]
+      },
+      "attributes": [],
+      "selected_at": "2026-12-08T12:47:55.677Z"
+    }
+  ],
+  "auto_sampled_elements": [
+    {
+      "source": "automatic",
+      "tag": "button",
+      "role": "button",
+      "label": "View item",
+      "selector": "main > table > tbody > tr > td > button",
+      "context": "Blue Ceramic Mug $12.00 Home & Kitchen Sample Studio View item",
+      "href": null,
+      "similar_count": 3,
+      "examples": [
+        {
+          "context": "Blue Ceramic Mug $12.00 Home & Kitchen Sample Studio View item",
+          "href": null
+        },
+        {
+          "context": "Canvas Tote Bag $18.50 Accessories Sample Studio View item",
+          "href": null
+        },
+        {
+          "context": "Wooden Desk Organizer $24.00 Office Sample Studio View item",
+          "href": null
+        }
+      ]
+    }
+  ],
+  "sampling": {
+    "selected_count": 1,
+    "auto_count": 1,
+    "auto_candidate_count": 3,
+    "auto_omitted_group_count": 0,
+    "auto_sampled_at": "2026-12-08T12:47:48.447Z",
+    "mode": "idle"
+  },
+  "text_nodes": {
+    "items": [
+      {
+        "text": "Sample Product Catalog",
+        "parent_tag": "h1",
+        "selector": "html > body > main > header > h1",
+        "length": 22
+      },
+      {
+        "text": "Fictional listings for a local browser extension demonstration",
+        "parent_tag": "p",
+        "selector": "html > body > main > header > p",
+        "length": 62
+      },
+      {
+        "text": "Demo data only. No customer, supplier, or store information is included.",
+        "parent_tag": "div",
+        "selector": "html > body > main > div.note",
+        "length": 72
+      },
+      {
+        "text": "Product Title",
+        "parent_tag": "th",
+        "selector": "body > main > table > thead > tr > th",
+        "length": 13
+      },
+      {
+        "text": "Product Image",
+        "parent_tag": "th",
+        "selector": "body > main > table > thead > tr > th",
+        "length": 13
+      },
+      {
+        "text": "Price",
+        "parent_tag": "th",
+        "selector": "body > main > table > thead > tr > th",
+        "length": 5
+      },
+      {
+        "text": "Category",
+        "parent_tag": "th",
+        "selector": "body > main > table > thead > tr > th",
+        "length": 8
+      },
+      {
+        "text": "Supplier",
+        "parent_tag": "th",
+        "selector": "body > main > table > thead > tr > th",
+        "length": 8
+      },
+      {
+        "text": "Action",
+        "parent_tag": "th",
+        "selector": "body > main > table > thead > tr > th",
+        "length": 6
+      },
+      {
+        "text": "Blue Ceramic Mug",
+        "parent_tag": "td",
+        "selector": "body > main > table > tbody > tr > td",
+        "length": 16
+      },
+      {
+        "text": "$12.00",
+        "parent_tag": "td",
+        "selector": "body > main > table > tbody > tr > td.price",
+        "length": 6
+      },
+      {
+        "text": "Home & Kitchen",
+        "parent_tag": "td",
+        "selector": "body > main > table > tbody > tr > td",
+        "length": 14
+      },
+      {
+        "text": "Sample Studio",
+        "parent_tag": "td",
+        "selector": "body > main > table > tbody > tr > td",
+        "length": 13
+      },
+      {
+        "text": "View item",
+        "parent_tag": "button",
+        "selector": "main > table > tbody > tr > td > button",
+        "length": 9
+      },
+      {
+        "text": "Canvas Tote Bag",
+        "parent_tag": "td",
+        "selector": "body > main > table > tbody > tr > td",
+        "length": 15
+      },
+      {
+        "text": "$18.50",
+        "parent_tag": "td",
+        "selector": "body > main > table > tbody > tr > td.price",
+        "length": 6
+      },
+      {
+        "text": "Accessories",
+        "parent_tag": "td",
+        "selector": "body > main > table > tbody > tr > td",
+        "length": 11
+      },
+      {
+        "text": "Sample Studio",
+        "parent_tag": "td",
+        "selector": "body > main > table > tbody > tr > td",
+        "length": 13
+      },
+      {
+        "text": "View item",
+        "parent_tag": "button",
+        "selector": "main > table > tbody > tr > td > button",
+        "length": 9
+      },
+      {
+        "text": "Wooden Desk Organizer",
+        "parent_tag": "td",
+        "selector": "body > main > table > tbody > tr > td",
+        "length": 21
+      },
+      {
+        "text": "$24.00",
+        "parent_tag": "td",
+        "selector": "body > main > table > tbody > tr > td.price",
+        "length": 6
+      },
+      {
+        "text": "Office",
+        "parent_tag": "td",
+        "selector": "body > main > table > tbody > tr > td",
+        "length": 6
+      },
+      {
+        "text": "Sample Studio",
+        "parent_tag": "td",
+        "selector": "body > main > table > tbody > tr > td",
+        "length": 13
+      },
+      {
+        "text": "View item",
+        "parent_tag": "button",
+        "selector": "main > table > tbody > tr > td > button",
+        "length": 9
+      }
+    ],
+    "count": 24,
+    "omitted_count": 0
+  },
+  "images": {
+    "items": [
+      {
+        "src": "http://127.0.0.1:8765/Portfolio/E-commerce%20Product%20Sourcing%20Assistant/demo/mug.svg",
+        "alt": "Blue ceramic mug",
+        "width": 120,
+        "height": 100,
+        "loading": "auto",
+        "selector": "main > table > tbody > tr > td > img.thumb"
+      },
+      {
+        "src": "http://127.0.0.1:8765/Portfolio/E-commerce%20Product%20Sourcing%20Assistant/demo/tote.svg",
+        "alt": "Canvas tote bag",
+        "width": 120,
+        "height": 100,
+        "loading": "auto",
+        "selector": "main > table > tbody > tr > td > img.thumb"
+      },
+      {
+        "src": "http://127.0.0.1:8765/Portfolio/E-commerce%20Product%20Sourcing%20Assistant/demo/desk.svg",
+        "alt": "Desk organizer",
+        "width": 120,
+        "height": 100,
+        "loading": "auto",
+        "selector": "main > table > tbody > tr > td > img.thumb"
+      }
+    ],
+    "count": 3,
+    "omitted_count": 0
+  },
+  "structures": {
+    "lists": [],
+    "tables": [
+      {
+        "selector": "html > body > main > table",
+        "row_count": 4,
+        "data_row_count": 3,
+        "column_count": 6,
+        "headers": [
+          "PRODUCT TITLE",
+          "PRODUCT IMAGE",
+          "PRICE",
+          "CATEGORY",
+          "SUPPLIER",
+          "ACTION"
+        ],
+        "columns": [
+          {
+            "index": 0,
+            "name": "PRODUCT TITLE",
+            "sample_values": [
+              "Blue Ceramic Mug",
+              "Canvas Tote Bag",
+              "Wooden Desk Organizer"
+            ]
+          },
+          {
+            "index": 1,
+            "name": "PRODUCT IMAGE",
+            "sample_values": [
+              "",
+              "",
+              ""
+            ]
+          },
+          {
+            "index": 2,
+            "name": "PRICE",
+            "sample_values": [
+              "$12.00",
+              "$18.50",
+              "$24.00"
+            ]
+          },
+          {
+            "index": 3,
+            "name": "CATEGORY",
+            "sample_values": [
+              "Home & Kitchen",
+              "Accessories",
+              "Office"
+            ]
+          },
+          {
+            "index": 4,
+            "name": "SUPPLIER",
+            "sample_values": [
+              "Sample Studio",
+              "Sample Studio",
+              "Sample Studio"
+            ]
+          },
+          {
+            "index": 5,
+            "name": "ACTION",
+            "sample_values": [
+              "View item",
+              "View item",
+              "View item"
+            ]
+          }
+        ],
+        "sample_rows": [
+          [
+            "PRODUCT TITLE",
+            "PRODUCT IMAGE",
+            "PRICE",
+            "CATEGORY",
+            "SUPPLIER",
+            "ACTION"
+          ],
+          [
+            "Blue Ceramic Mug",
+            "",
+            "$12.00",
+            "Home & Kitchen",
+            "Sample Studio",
+            "View item"
+          ],
+          [
+            "Canvas Tote Bag",
+            "",
+            "$18.50",
+            "Accessories",
+            "Sample Studio",
+            "View item"
+          ],
+          [
+            "Wooden Desk Organizer",
+            "",
+            "$24.00",
+            "Office",
+            "Sample Studio",
+            "View item"
+          ]
+        ],
+        "sample_records": [
+          {
+            "PRODUCT TITLE": "Blue Ceramic Mug",
+            "PRODUCT IMAGE": "",
+            "PRICE": "$12.00",
+            "CATEGORY": "Home & Kitchen",
+            "SUPPLIER": "Sample Studio",
+            "ACTION": "View item"
+          },
+          {
+            "PRODUCT TITLE": "Canvas Tote Bag",
+            "PRODUCT IMAGE": "",
+            "PRICE": "$18.50",
+            "CATEGORY": "Accessories",
+            "SUPPLIER": "Sample Studio",
+            "ACTION": "View item"
+          },
+          {
+            "PRODUCT TITLE": "Wooden Desk Organizer",
+            "PRODUCT IMAGE": "",
+            "PRICE": "$24.00",
+            "CATEGORY": "Office",
+            "SUPPLIER": "Sample Studio",
+            "ACTION": "View item"
+          }
+        ]
+      }
+    ],
+    "scroll_containers": [],
+    "possible_repeated_containers": []
+  },
+  "json_candidates": {
+    "items": [],
+    "count": 0
+  },
+  "network_clues": {
+    "items": [],
+    "count": 0
+  },
+  "data_source_assessment": {
+    "dom_elements": true,
+    "embedded_json": false,
+    "network_requests": false,
+    "determination": "unknown"
+  },
+  "collection_suggestions": [
+    "优先检查重复出现的列表项或表格行，确认字段与稳定选择器。"
+  ],
+  "local_processing": true
+}
