@@ -868,7 +868,7 @@ function detectProductOpportunityTable() {
     const style = getComputedStyle(element);
     return style.display !== "none" && style.visibility !== "hidden" && element.getClientRects().length > 0;
   };
-  const fields = ["关键词", "类目", "线索来源", "搜索次数", "在售商品"];
+  const fields = ["关键词", "类目", "线索来源", "潜在商品来源", "搜索次数", "在售商品"];
   const candidates = Array.from(document.querySelectorAll("table"))
     .filter(isVisible)
     .map((table) => {
@@ -966,6 +966,7 @@ function createBindingKeywordSnapshot(entries, scannedAt = Date.now()) {
       normalized_keyword: normalizedKeyword,
       category,
       source: compactOpportunityText(entry?.source),
+      product_source: compactOpportunityText(entry?.product_source),
       search_count: Number.isFinite(entry?.search_count) ? entry.search_count : null,
       selling_products: Number.isFinite(entry?.selling_products) ? entry.selling_products : null
     });
@@ -996,7 +997,7 @@ function compareBindingKeywordSnapshots(previousSnapshot, currentSnapshot) {
       added.push(record);
       return;
     }
-    const changes = ["source", "search_count", "selling_products"].filter((field) => previousRecord[field] !== record[field]);
+    const changes = ["source", "product_source", "search_count", "selling_products"].filter((field) => previousRecord[field] !== record[field]);
     if (changes.length) changed.push({ before: previousRecord, after: record, fields: changes });
   });
   previous.forEach((record, key) => {
@@ -1026,6 +1027,7 @@ function bindingSkillDataSource(snapshot) {
     keyword: record.keyword,
     category: record.category,
     source: record.source,
+    product_source: record.product_source,
     search_count: record.search_count,
     selling_products: record.selling_products
   }));
@@ -1249,6 +1251,7 @@ function productOpportunityColumnIndexes(detected) {
     keyword: detected.headers.findIndex((header) => normalizeOpportunityText(header) === normalizeOpportunityText("关键词")),
     category: detected.headers.findIndex((header) => normalizeOpportunityText(header) === normalizeOpportunityText("类目")),
     source: detected.headers.findIndex((header) => normalizeOpportunityText(header) === normalizeOpportunityText("线索来源")),
+    product_source: detected.headers.findIndex((header) => normalizeOpportunityText(header) === normalizeOpportunityText("潜在商品来源")),
     search_count: detected.headers.findIndex((header) => normalizeOpportunityText(header) === normalizeOpportunityText("搜索次数")),
     selling_products: detected.headers.findIndex((header) => normalizeOpportunityText(header) === normalizeOpportunityText("在售商品")),
     action: detected.headers.findIndex((header) => normalizeOpportunityText(header) === normalizeOpportunityText("操作"))
@@ -1432,6 +1435,7 @@ async function scanProductOpportunityBindingIndex(onProgress = null, scanControl
       if (!keyword) return;
       const category = categoryColumn >= 0 ? compactOpportunityText(cells[categoryColumn]?.innerText || cells[categoryColumn]?.textContent || "") : "";
       const source = columns.source >= 0 ? compactOpportunityText(cells[columns.source]?.innerText || cells[columns.source]?.textContent || "") : "";
+      const productSource = columns.product_source >= 0 ? compactOpportunityText(cells[columns.product_source]?.innerText || cells[columns.product_source]?.textContent || "") : "";
       const searchCountText = columns.search_count >= 0 ? compactOpportunityText(cells[columns.search_count]?.innerText || cells[columns.search_count]?.textContent || "") : "";
       const sellingProductsText = columns.selling_products >= 0 ? compactOpportunityText(cells[columns.selling_products]?.innerText || cells[columns.selling_products]?.textContent || "") : "";
       const normalizedKeyword = normalizeOpportunityKeyword(keyword);
@@ -1443,6 +1447,7 @@ async function scanProductOpportunityBindingIndex(onProgress = null, scanControl
         normalized_keyword: normalizedKeyword,
         category,
         source,
+        product_source: productSource,
         search_count: productOpportunityMetricValue(searchCountText),
         selling_products: productOpportunityMetricValue(sellingProductsText),
         row,
@@ -2635,6 +2640,7 @@ function collectProductOpportunityData() {
     { key: "keyword", label: "关键词", value_type: "text" },
     { key: "category", label: "类目", value_type: "text" },
     { key: "source", label: "线索来源", value_type: "text" },
+    { key: "product_source", label: "潜在商品来源", value_type: "text" },
     { key: "search_count", label: "搜索次数", value_type: "metric" },
     { key: "selling_products", label: "在售商品", value_type: "metric" }
   ];
@@ -2665,6 +2671,7 @@ function collectProductOpportunityData() {
       "关键词": keyword,
       "类目": category || null,
       "线索来源": source || null,
+      "潜在商品来源": value("product_source") || null,
       "搜索次数": metricValue(value("search_count")),
       "在售商品": metricValue(value("selling_products"))
     }];
@@ -3033,6 +3040,7 @@ const projectProductFields = [
   { key: "keyword", label: "关键词" },
   { key: "category", label: "类目" },
   { key: "source", label: "线索来源" },
+  { key: "product_source", label: "潜在商品来源" },
   { key: "search_count", label: "搜索次数" },
   { key: "selling_products", label: "在售商品" }
 ];
@@ -3041,6 +3049,7 @@ const productOpportunityExportFields = [
   { key: "keyword", label: "关键词" },
   { key: "category", label: "类目" },
   { key: "source", label: "线索来源" },
+  { key: "product_source", label: "潜在商品来源" },
   { key: "search_count", label: "搜索次数" },
   { key: "selling_products", label: "在售商品" }
 ];
@@ -3086,6 +3095,7 @@ function collectionProjectData(result) {
     keyword: record["关键词"] ?? null,
     category: record["类目"] ?? null,
     source: record["线索来源"] ?? null,
+    product_source: record["潜在商品来源"] ?? null,
     search_count: record["搜索次数"] ?? null,
     selling_products: record["在售商品"] ?? null
     };
@@ -4476,7 +4486,7 @@ function installPanel() {
             <strong id="collectionTitle">当前页数据提取验证</strong>
             <p id="collectionHint">根据表头和行列关系生成字段模板，提取当前已加载的表格或列表数据。</p>
             <div id="rankSummary" class="opportunity-summary" hidden><p>✓ 页面已识别</p><p>页面：TikTok 热卖商品榜</p><p id="rankType">当前榜单：未识别</p><p>采集模式：分页采集</p><p id="rankState">状态：等待采集</p></div>
-            <div id="opportunitySummary" class="opportunity-summary" hidden><p>✓ 页面已识别</p><p>页面：TikTok 商品机会 - 热门关键词</p><p id="opportunityState">状态：等待采集</p><strong>已识别字段：</strong><ul><li>关键词</li><li>类目</li><li>线索来源</li><li>搜索次数</li><li>在售商品</li></ul></div>
+            <div id="opportunitySummary" class="opportunity-summary" hidden><p>✓ 页面已识别</p><p>页面：TikTok 商品机会 - 热门关键词</p><p id="opportunityState">状态：等待采集</p><strong>已识别字段：</strong><ul><li>关键词</li><li>类目</li><li>线索来源</li><li>潜在商品来源</li><li>搜索次数</li><li>在售商品</li></ul></div>
             <details id="collectionAdvanced" class="collection-advanced"><summary>高级信息</summary><div id="collectionDiagnostics">
               <div id="collectionState" class="collection-meta">尚未采集</div>
               <div id="taskStatus" class="collection-meta">当前任务：未创建</div>

@@ -6,10 +6,11 @@
 - 作品集素材位于 `Portfolio/E-commerce Product Sourcing Assistant/`：英文与中文说明、结构化 JSON、4 张真实浏览器截图、30 秒演示视频和虚构英文商品演示数据。
 - 本次在 Ego Lite 实测：从演示页提取 3 条商品标题、图片链接和价格；自动识别 3 个交互项并归为 1 组；手动选取标题字段；下载 `analysis.json`；CSV 与 XLSX 生成功能对 3 条记录产出结果。
 - 成果已同步到指定 Google Drive 的 `Portfolio/E-commerce Product Sourcing Assistant/`，云端目录及文件清单已核对。
+- 商品机会热门关键词采集新增“潜在商品来源”字段，纳入采集记录、差异比较、JSON 数据源与 CSV/XLSX 导出；旧页面没有该列时保留为空。
 
 ## 正在做
 
-- 本次仅整理和验证作品集成果，未修改插件核心逻辑。
+- 已完成“潜在商品来源”代码接入，待真实 Seller Center 页面回归验收。
 
 ## 问题
 
