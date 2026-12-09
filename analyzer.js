@@ -1117,8 +1117,31 @@ async function syncProductOpportunitySkillData(directoryHandle, snapshot, { load
     addSkillSyncLog("write_start");
     const dataDirectory = await directoryHandle.getDirectoryHandle("data", { create: true });
     const fileHandle = await dataDirectory.getFileHandle("product_opportunity_keywords.json", { create: true });
+    const existingFile = await fileHandle.getFile();
+    let existingRecords = [];
+    if (existingFile.size > 0) {
+      try {
+        const existingPayload = JSON.parse(await existingFile.text());
+        if (Array.isArray(existingPayload.records)) existingRecords = existingPayload.records;
+      } catch (error) {
+        throw new Error(`现有关键词文件无法解析，已停止写入以保护旧数据：${error?.message || "JSON 格式错误"}`);
+      }
+    }
+    const mergedRecords = new Map();
+    [...existingRecords, ...payload.records].forEach((record) => {
+      const keywordKey = normalizeOpportunityKeyword(record?.keyword);
+      if (!keywordKey) return;
+      const key = `${keywordKey}\u0000${compactOpportunityText(record?.category)}`;
+      mergedRecords.set(key, { ...record, product_source: record?.product_source ?? "" });
+    });
+    const accumulatedPayload = {
+      ...payload,
+      generated_at: new Date().toISOString(),
+      count: mergedRecords.size,
+      records: Array.from(mergedRecords.values())
+    };
     const writable = await fileHandle.createWritable();
-    await writable.write(JSON.stringify(payload, null, 2));
+    await writable.write(JSON.stringify(accumulatedPayload, null, 2));
     await writable.close();
     console.debug("[CrawlHub][Skill Sync] write_complete");
     addSkillSyncLog("write_complete");
@@ -1126,21 +1149,21 @@ async function syncProductOpportunitySkillData(directoryHandle, snapshot, { load
     const file = await fileHandle.getFile();
     const verified = JSON.parse(await file.text());
     const actualCount = Array.isArray(verified.records) ? verified.records.length : 0;
-    console.debug("[CrawlHub][Skill Sync] verify_complete", { expected_count: payload.count, actual_count: actualCount });
+    console.debug("[CrawlHub][Skill Sync] verify_complete", { expected_count: accumulatedPayload.count, actual_count: actualCount });
     addSkillSyncLog("verify_complete", {
-      expected_count: payload.count,
+      expected_count: accumulatedPayload.count,
       actual_count: actualCount,
       schema_version: verified.schema_version
     });
     if (verified.schema_version !== "1.0"
-      || verified.count !== payload.count
+      || verified.count !== accumulatedPayload.count
       || !Array.isArray(verified.records)
-      || actualCount !== payload.records.length
+      || actualCount !== accumulatedPayload.count
       || verified.count <= 0) {
-      throw new Error(`Skill 数据源写入后校验失败。写入后读取到 ${actualCount} 条，预期 ${payload.count} 条`);
+      throw new Error(`Skill 数据源写入后校验失败。写入后读取到 ${actualCount} 条，预期 ${accumulatedPayload.count} 条`);
     }
-    addSkillSyncLog("sync_success", { count: payload.count });
-    return { payload, verified };
+    addSkillSyncLog("sync_success", { count: accumulatedPayload.count, added_count: accumulatedPayload.count - existingRecords.length });
+    return { payload: accumulatedPayload, verified };
   } catch (error) {
     const message = error?.message || "无法写入或读取数据文件";
     addSkillSyncLog("sync_failed", { failed_step: failedStep, error: message });
