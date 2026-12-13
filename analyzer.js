@@ -874,7 +874,7 @@ function detectProductOpportunityTable() {
     .map((table) => {
       const headers = Array.from(table.querySelectorAll("thead th")).map((cell) => compactText(cell.innerText || cell.textContent || ""));
       const matchedFields = fields.filter((field) => headers.some((header) => normalizeHeader(header) === normalizeHeader(field)));
-      return matchedFields.length >= 3 ? { table, headers, matched_fields: matchedFields } : null;
+      return matchedFields.includes("关键词") && matchedFields.includes("类目") && matchedFields.length >= 3 ? { table, headers, matched_fields: matchedFields } : null;
     })
     .filter(Boolean);
   return candidates[0] || null;
@@ -1333,7 +1333,9 @@ async function scanProductOpportunityScroll({
   let endReason = "达到最大扫描轮次，未确认到底部";
   const diagnosticLog = (message) => console.debug(`[CrawlHub][商品机会扫描]\n${message}`);
   const progress = (phase, totalCount = 0, addedCount = 0) => {
-    onProgress?.({ phase, total_count: totalCount, added_count: addedCount, scroll_top: container.scrollTop, scroll_height: container.scrollHeight });
+    const detail = { phase, total_count: totalCount, added_count: addedCount, scroll_top: container.scrollTop, scroll_height: container.scrollHeight };
+    onProgress?.(detail);
+    document.dispatchEvent(new CustomEvent("crawlHub:scan-progress", { detail }));
   };
 
   try {
@@ -1357,7 +1359,7 @@ async function scanProductOpportunityScroll({
       diagnosticLog(`扫描轮次: ${round + 1}\n\nscrollTop:\n${beforeScrollTop}\n\nclientHeight:\n${container.clientHeight}\n\nscrollHeight:\n${beforeScrollHeight}\n\n是否到底:\n${isNearBottom}\n\n当前数量:\n${beforeTotal}\n\n新增:\n${beforeAddedCount}\n\n当前关键词数量:\n${beforeTotal}`);
 
       if (!isNearBottom) {
-        const scrollStep = 400 + ((round * 173 + container.clientHeight) % 401);
+        const scrollStep = Math.max(1, Math.floor(container.clientHeight * 0.75));
         const targetScrollTop = Math.min(beforeScrollTop + scrollStep, maximumScrollTop);
         container.scrollTop = targetScrollTop;
         diagnosticLog(`扫描轮次: ${round + 1}\n\n滚动距离：\n${scrollStep}\n\n滚动前：\nscrollTop = ${beforeScrollTop}\n\n滚动后：\nscrollTop = ${container.scrollTop}`);
@@ -1390,6 +1392,9 @@ async function scanProductOpportunityScroll({
       }
     }
   } finally {
+    document.dispatchEvent(new CustomEvent("crawlHub:scan-progress", {
+      detail: { phase: completed ? "completed" : stopped ? "stopped" : "failed", total_count: lastTotalCount }
+    }));
     if (restoreScrollPosition && document.documentElement.contains(container)) {
       container.scrollTop = originalScrollTop;
       await waitForPageUpdate(180);
@@ -2649,6 +2654,16 @@ async function runSingleProductAutoReport(keyword, productId, onStatus = null, {
   return { keyword, product_id: productId, success_message: submitted };
 }
 
+function opportunityCount(raw) {
+  const match = raw.match(/^((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*([kKmM万]?)\s*(\+?)$/);
+  if (!match) return { kind: raw && !/^[-—]+$/.test(raw) ? "unknown" : "missing" };
+  const unit = match[2].toLowerCase();
+  const number = Number(match[1].replace(/,/g, "")) * ({ k: 1000, m: 1000000, 万: 10000 }[unit] || 1);
+  if (!Number.isSafeInteger(number)) return { kind: "unknown" };
+  if (match[3]) return { kind: "lower_bound", minimum: number };
+  return unit ? { kind: "rounded" } : { kind: "exact", exact: number };
+}
+
 function collectProductOpportunityData() {
   const detected = detectProductOpportunityTable();
   if (!detected) throw new Error("当前页面未识别到商品机会字段。");
@@ -2668,14 +2683,12 @@ function collectProductOpportunityData() {
     { key: "selling_products", label: "在售商品", value_type: "metric" }
   ];
   const columns = Object.fromEntries(fields.map((field) => [field.key, detected.headers.findIndex((header) => normalizeHeader(header) === normalizeHeader(field.label))]));
-  const metricValue = (value) => {
-    const match = compactText(value).match(/[\d,.]+\s*[万kK]?/);
-    if (!match) return null;
-    const text = match[0].replace(/,/g, "").replace(/\s/g, "");
-    const multiplier = /万$/i.test(text) ? 10000 : /k$/i.test(text) ? 1000 : 1;
-    const number = Number(text.replace(/[万kK]$/i, ""));
-    return Number.isFinite(number) ? number * multiplier : null;
-  };
+  for (const field of fields) {
+    const matches = detected.headers.filter(header => normalizeHeader(header) === normalizeHeader(field.label));
+    if (matches.length > 1 || (!matches.length && !["source", "product_source"].includes(field.key))) {
+      throw new Error(`“${field.label}”列缺失或重复，请导出诊断样本。`);
+    }
+  }
   const container = findProductOpportunityScrollContainer(detected) || detected.table.parentElement;
   const rows = Array.from(container?.querySelectorAll(".core-table-tr") || [])
     .filter(isVisible)
@@ -2683,21 +2696,30 @@ function collectProductOpportunityData() {
   const seen = new Set();
   const records = rows.flatMap((row) => {
     const cells = Array.from(row.children).filter((cell) => cell.classList.contains("core-table-td"));
+    if (cells.length !== detected.headers.length) throw new Error("表头与数据列数不一致，请等页面加载后重试或导出诊断样本。");
     const value = (key) => compactText(cells[columns[key]]?.innerText || cells[columns[key]]?.textContent || "");
     const keyword = value("keyword");
     const category = value("category");
     const source = value("source");
-    const recordKey = `${keyword}|${category}`;
-    if (!keyword || seen.has(recordKey)) return [];
-    seen.add(recordKey);
-    return [{
+    if (!keyword) return [];
+    const searchRaw = value("search_count");
+    const sellingRaw = value("selling_products");
+    const search = opportunityCount(searchRaw);
+    const selling = opportunityCount(sellingRaw);
+    const record = {
       "关键词": keyword,
       "类目": category || null,
       "线索来源": source || null,
       "潜在商品来源": value("product_source") || null,
-      "搜索次数": metricValue(value("search_count")),
-      "在售商品": metricValue(value("selling_products"))
-    }];
+      "搜索次数": search.exact ?? null,
+      "在售商品": selling.exact ?? null,
+      search_count_raw: searchRaw, search_count_kind: search.kind, search_count_min: search.minimum ?? null,
+      selling_products_raw: sellingRaw, selling_products_kind: selling.kind, selling_products_min: selling.minimum ?? null
+    };
+    const key = JSON.stringify(record);
+    if (seen.has(key)) return [];
+    seen.add(key);
+    return [record];
   });
   return {
     schema_version: "1.0",
@@ -2990,9 +3012,12 @@ async function collectCurrentPage() {
     clearCollectionData();
     window.__crawlHubActiveTask = { ...nextTask, status: "active", collected_count: 0 };
   }
-  const pageKey = pagination.current_page ? `page:${pagination.current_page}` : `records:${JSON.stringify(result.records)}`;
+  const opportunity = result.source_type === "product_opportunity";
+  const pageKey = opportunity ? null : pagination.current_page ? `page:${pagination.current_page}` : `records:${JSON.stringify(result.records)}`;
   if (!Array.isArray(window.__crawlHubManualCollectionPages)) window.__crawlHubManualCollectionPages = [];
-  const alreadyCollected = window.__crawlHubManualCollectionPages.some((page) => page.key === pageKey);
+  const alreadyCollected = opportunity
+    ? JSON.stringify(existingPages.at(-1)?.result.records) === JSON.stringify(result.records)
+    : existingPages.some((page) => page.key === pageKey);
   if (!alreadyCollected) {
     window.__crawlHubManualCollectionPages.push({
       key: pageKey,
@@ -3004,7 +3029,7 @@ async function collectCurrentPage() {
   const seen = new Set();
   const records = [];
   pages.forEach((page) => page.result.records.forEach((record) => {
-    const key = record["排名"] ?? (record["关键词"] ? `${record["关键词"]}|${record["类目"] || ""}` : `${record["商品名称"] || ""}|${record["店铺"] || ""}|${record["图片"] || ""}`);
+    const key = opportunity ? JSON.stringify(record) : record["排名"] ?? JSON.stringify([record["商品名称"], record["店铺"], record["图片"]]);
     if (seen.has(key)) return;
     seen.add(key);
     records.push(record);
@@ -3068,13 +3093,19 @@ const projectProductFields = [
   { key: "selling_products", label: "在售商品" }
 ];
 
+const opportunityDetails = ["search_count", "selling_products"].flatMap(
+  (key) => ["raw", "kind", "min"].map((suffix) => ({ key: key + "_" + suffix, label: key + "_" + suffix }))
+);
 const productOpportunityExportFields = [
   { key: "keyword", label: "关键词" },
   { key: "category", label: "类目" },
   { key: "source", label: "线索来源" },
   { key: "product_source", label: "潜在商品来源" },
   { key: "search_count", label: "搜索次数" },
-  { key: "selling_products", label: "在售商品" }
+  { key: "selling_products", label: "在售商品" },
+  ...opportunityDetails,
+  { key: "keyword_category_variants", label: "同词同类记录数" },
+  { key: "quality_flags", label: "异常标记" }
 ];
 
 function collectionExportFields(sourceType) {
@@ -3087,6 +3118,11 @@ function collectionExportProducts(products, fields) {
 
 function collectionProjectData(result) {
   const metadata = result.metadata || {};
+  const counts = new Map();
+  const group = record => JSON.stringify([record["关键词"], record["类目"]]);
+  if (result.source_type === "product_opportunity") {
+    for (const row of result.records) counts.set(group(row), (counts.get(group(row)) || 0) + 1);
+  }
   const products = result.records.map((record) => {
     const relatedContent = record["关联内容"] ?? record.related_content ?? null;
     const rawVideos = record["视频"] ?? record.videos
@@ -3120,7 +3156,18 @@ function collectionProjectData(result) {
     source: record["线索来源"] ?? null,
     product_source: record["潜在商品来源"] ?? null,
     search_count: record["搜索次数"] ?? null,
-    selling_products: record["在售商品"] ?? null
+    selling_products: record["在售商品"] ?? null,
+    ...(counts.size ? {
+      ...Object.fromEntries(opportunityDetails.map(({ key }) => [key, record[key] ?? null])),
+      keyword_category_variants: counts.get(group(record)),
+      quality_flags: [
+        !normalizeOpportunityKeyword(record["关键词"]) && "empty_keyword",
+        !record["类目"] && "missing_category",
+        (!record["潜在商品来源"] || /^[-—]+$/.test(record["潜在商品来源"])) && "missing_product_source",
+        ...["search_count", "selling_products"].filter(key => ["missing", "unknown"].includes(record[key + "_kind"])),
+        counts.get(group(record)) > 1 && "multiple_variants"
+      ].filter(Boolean).join("|")
+    } : {})
     };
   });
   return {
@@ -4382,7 +4429,7 @@ async function saveTikTokShopProductDetail(result, onProgress = () => { }) {
 }
 
 function installPanel() {
-  const panelVersion = "product-material-package-v1";
+  const panelVersion = "seller-diagnostic-v1";
   if (window.__crawlHubPanelHost) {
     if (window.__crawlHubPanelHost.dataset.crawlHubPanelVersion !== panelVersion) {
       stopElementSampling();
@@ -4434,7 +4481,8 @@ function installPanel() {
       .actions button { width: 100%; border: 0; border-radius: 7px; padding: 8px 10px; color: #fff; background: #315efb; cursor: pointer; font: inherit; font-weight: 600; }
       .actions button.secondary { color: #315efb; background: #e8edff; }
       .actions button:disabled { cursor: default; opacity: .6; }
-      .actions button[hidden] { display: none; }
+      .actions button[hidden], .actions[hidden] { display: none; }
+      #sellerDiagnostic .hint, #diagStart { grid-column: 1 / -1; }
       .message { min-height: 18px; margin-top: 9px; color: #667085; font-size: 12px; white-space: pre-line; }
       .message.success { color: #16794c; }
       .message.error { color: #b42318; }
@@ -4482,7 +4530,13 @@ function installPanel() {
     <div class="panel">
       <header><strong>CrawlHub 页面分析</strong><button id="exportSettings" class="settings" title="设置默认导出目录">⚙</button><button id="reconnectPage" class="reconnect" title="重新连接页面">↻</button><button id="minimize" title="最小化">−</button><button id="close" title="关闭">×</button></header>
       <div id="content" class="content">
-        <div class="hint">数据仅在本地处理，不记录响应内容。</div>
+        <div class="hint">数据仅在本地处理。</div>
+        <div id="sellerDiagnostic" class="actions" hidden>
+          <button id="diagStart">开始商机 / 榜单诊断</button>
+          <button id="diagExport" hidden>停止并导出诊断 JSON</button>
+          <button id="diagCancel" class="secondary" hidden>放弃</button>
+          <div class="hint" id="diagInfo">仅手动开启，记录表格与后续响应的部分业务字段。</div>
+        </div>
         <div class="mode-switch" role="tablist" aria-label="工作模式">
           <button id="analysisMode" class="active" type="button">页面分析</button>
           <button id="collectionMode" type="button">数据采集</button>
@@ -4586,6 +4640,7 @@ function installPanel() {
     </div>`;
   document.documentElement.appendChild(host);
   window.__crawlHubPanelHost = host;
+  const stopDiagnostics = window.__crawlHubMountDiagnostics?.(shadow);
 
   const content = shadow.querySelector("#content");
   const exportSettingsButton = shadow.querySelector("#exportSettings");
@@ -4778,7 +4833,7 @@ function installPanel() {
     const opportunityUserState = opportunityCollectionState === "active"
       ? `正在滚动采集 · 已采集 ${opportunityCollectionCount} 条`
       : opportunityCollectionState === "completed"
-      ? `采集完成 · 总数量 ${opportunityCollectionCount} 条`
+      ? `已滚至底部 · ${opportunityCollectionCount} 条（总数未核实）`
       : `准备采集 · 已采集 ${opportunityCollectionCount} 条`;
     const rankUserState = window.__crawlHubCollectionBusy
       ? "正在采集"
@@ -4868,7 +4923,7 @@ function installPanel() {
         const row = document.createElement("tr");
         fields.forEach((field) => {
           const cell = document.createElement("td");
-          cell.textContent = String(record[field.label] ?? "");
+          cell.textContent = String(record[field.key + "_raw"] ?? record[field.label] ?? "");
           row.appendChild(cell);
         });
         tbody.appendChild(row);
@@ -5835,6 +5890,10 @@ function installPanel() {
   });
   reconnectPageButton.addEventListener("click", reconnectPage);
   collectCollectionButton.addEventListener("click", async () => {
+    if (/\/product\/opportunity/i.test(location.pathname) && !detectProductOpportunityTable()) {
+      setMessage("当前商机页未识别到热门关键词表，请切到关键词列表或使用上方诊断。", "error");
+      return;
+    }
     if (detectCollectionPageType() === "product_opportunity") {
       try {
         setMessage("正在检查页面连接…");
@@ -5860,6 +5919,7 @@ function installPanel() {
           container: scrollContainer,
           shouldContinue: canContinue,
           collect: async () => {
+            if (!scrollContainer.isConnected || !detectProductOpportunityTable()) throw new Error("列表已变化，请重新开始采集。");
             const countBeforeCollect = opportunityCollectionCount;
             const collected = await collectCurrentPage();
             opportunityCollectionCount = collected.result.item_count;
@@ -5875,9 +5935,10 @@ function installPanel() {
           return;
         }
         if (!scanResult.completed) throw new Error("未能确认商品机会列表已滚动到底部，请稍后重试。");
+        if (!opportunityCollectionCount) throw new Error("未读取到关键词行，请导出诊断样本。");
         opportunityCollectionState = "completed";
         renderCollection();
-        setMessage(`✓ 商品机会采集完成：共 ${opportunityCollectionCount} 条，已保存到本地项目。`, "success");
+        setMessage(`已滚至底部，保存 ${opportunityCollectionCount} 条，平台总数未核实。带 + 的数值见下限列。`, "success");
       } catch (error) {
         opportunityCollectionState = "stopped";
         setMessage(`商品机会采集失败：${error.message || "无法读取当前可见数据"}`, "error");
@@ -6047,6 +6108,7 @@ function installPanel() {
     content.hidden = !content.hidden;
   });
   shadow.querySelector("#close").addEventListener("click", () => {
+    stopDiagnostics?.();
     stopPanelDrag();
     stopElementSampling();
     host.remove();

@@ -104,7 +104,13 @@ function injectReconnectPanel() {
   script.src = globalThis.chrome.runtime.getURL("analyzer.js");
   script.dataset.crawlHubReconnect = "true";
   script.onload = () => script.remove();
-  (document.head || document.documentElement).appendChild(script);
+  const diagnostic = document.createElement("script");
+  diagnostic.src = globalThis.chrome.runtime.getURL("diagnostics.js");
+  diagnostic.onload = diagnostic.onerror = () => {
+    diagnostic.remove();
+    (document.head || document.documentElement).appendChild(script);
+  };
+  (document.head || document.documentElement).appendChild(diagnostic);
 }
 
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", injectReconnectPanel, { once: true });
