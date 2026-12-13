@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "CrawlHub - AI 页面结构分析助手",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "在本地分析当前网页结构，生成可交给 AI 的页面取证报告。",
   "permissions": ["activeTab", "scripting", "downloads", "storage", "cookies"],
   "host_permissions": ["https://*.tiktokcdn.com/*", "https://*.tiktokcdn-eu.com/*", "https://*.ibytedtos.com/*", "https://*.1688.com/*", "https://*.alicdn.com/*"],

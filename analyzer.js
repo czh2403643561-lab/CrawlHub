@@ -3468,8 +3468,46 @@ function exportDirectoryName(value) {
   return cleaned || "未识别";
 }
 
-function categoryDirectoryName(metadata) {
-  return exportDirectoryName(metadata.category_short || metadata.category_full || "未识别");
+function exportTime(date = new Date()) {
+  const pad = n => String(n).padStart(2, "0");
+  return [date.getFullYear(), pad(date.getMonth() + 1), pad(date.getDate())].join("-")
+    + "_" + [date.getHours(), date.getMinutes(), date.getSeconds()].map(pad).join("-");
+}
+
+function exportCategory(result) {
+  if (result.source_type !== "product_opportunity") {
+    return { label: result.metadata?.category_short || result.metadata?.category_full || "未识别", categories: [] };
+  }
+  const categories = [...new Set(result.records.map(r => r["类目"]).filter(c => c && !/^[-—]+$/.test(c)))].sort();
+  const label = categories.length > 2 ? categories.slice(0, 2).join("、") + "等" + categories.length + "类"
+    : categories.join("、") || "未识别";
+  let key = "";
+  try {
+    const params = new URL(result.metadata.url).searchParams;
+    const ids = JSON.parse(params.get("category_infos"));
+    if (Array.isArray(ids) && ids.length && ids.every(item => /^\d+$/.test(item.cate_id) && /^\d+$/.test(item.level))) {
+      key = "crawlHub.exportLabel." + (params.get("shop_region") || "") + "." +
+        ids.map(item => item.level + "-" + item.cate_id).sort().join("_");
+    }
+  } catch { /* Some older snapshots have no filter information. */ }
+  return { key, label, categories };
+}
+
+async function newBatch(parent, base) {
+  const create = async () => {
+    for (let n = 1; n <= 999; n++) {
+      const name = n === 1 ? base : base + "_" + n;
+      try {
+        if (await findDirectory(parent, name)) continue;
+      } catch (error) {
+        if (error.name === "TypeMismatchError") continue;
+        throw error;
+      }
+      return parent.getDirectoryHandle(name, { create: true });
+    }
+    throw new Error("重名批次过多，请稍后再导出。");
+  };
+  return navigator.locks ? navigator.locks.request("crawlHub.export." + base, create) : create();
 }
 
 function rankingDirectoryName(metadata) {
@@ -3486,10 +3524,6 @@ async function findDirectory(parent, name) {
   }
 }
 
-function projectFolderName(metadata) {
-  return collectionTaskIdentity(metadata).task_id;
-}
-
 function legacyProjectFolderName(metadata) {
   const shortName = String(metadata.category_short || metadata.category || "未识别").replace(/[\\/:*?"<>|]/g, "_").replace(/\s+/g, " ").trim() || "未识别";
   const createdAt = new Date(metadata.created_at);
@@ -3498,41 +3532,48 @@ function legacyProjectFolderName(metadata) {
   return `${shortName}_${localDate}`;
 }
 
-async function exportCollectionProject() {
+async function exportCollectionProject(customName = "") {
   const result = window.__crawlHubCollectionPreview;
-  if (!result) throw new Error("请先提取当前页列表数据");
-  if (typeof window.showDirectoryPicker !== "function") throw new Error("当前浏览器不支持项目文件夹导出，请使用最新版 Chrome。");
-  const projectId = window.__crawlHubCurrentProjectId || projectFolderName(collectionProjectData(result).metadata);
-  const stored = await projectStorageRequest("crawlHub:read-project", { project_id: projectId });
-  const project = stored.project;
-  if (!project) throw new Error("未找到已保存的项目数据，请重新采集当前页");
-  const sourceType = result.source_type === "product_opportunity"
-    ? result.source_type
-    : project.task?.snapshot?.source_type || project.task?.snapshot?.result?.source_type || result.source_type;
-  const exportFields = collectionExportFields(sourceType);
-  const exportProducts = collectionExportProducts(project.products, exportFields);
-  const rootDirectory = await readExportRootDirectory();
-  if (!rootDirectory) throw new Error("尚未设置默认导出根目录，请先点击齿轮设置；设置后可通过设置入口修改。");
-  if (!(await ensureExportRootPermission(rootDirectory))) throw new Error("默认导出目录权限已失效，请点击齿轮重新设置。");
-  const categoryDirectory = await rootDirectory.getDirectoryHandle(categoryDirectoryName(project.metadata), { create: true });
-  const rankDirectoryName = sourceType === "product_opportunity" ? "热门关键词" : rankingDirectoryName(project.metadata);
-  let collectionDirectory = await findDirectory(categoryDirectory, rankDirectoryName);
-  if (collectionDirectory) {
-    const confirmed = window.confirm(`发现已有数据：${categoryDirectory.name} / ${collectionDirectory.name}\n是否覆盖该榜单目录中的文件？`);
-    if (!confirmed) throw new Error("已取消覆盖，原有数据未修改。");
-  } else {
-    collectionDirectory = await categoryDirectory.getDirectoryHandle(rankDirectoryName, { create: true });
+  if (!result?.records?.length) throw new Error("请先采集数据");
+  if (window.__crawlHubCollectionBusy) throw new Error("请等待本次采集结束。");
+  const now = new Date();
+  const category = exportCategory(result);
+  const label = exportDirectoryName(customName.trim() || category.label).slice(0, 40).replace(/[. ]+$/, "") || "未识别";
+  const type = result.source_type === "product_opportunity" ? "热门关键词" : rankingDirectoryName(result.metadata);
+  const base = label + "_" + type + "_" + exportTime(now);
+  // Freeze the visible batch before any async permission or disk access.
+  const project = collectionProjectData(result);
+  const fields = collectionExportFields(result.source_type);
+  const products = collectionExportProducts(project.products, fields);
+  const metadata = {
+    ...project.metadata, url: project.metadata.url.split(/[?#]/)[0],
+    export_category: label, row_categories: category.categories, exported_at: now.toISOString(),
+    exported_local: exportTime(now), row_count: products.length, pagination: result.pagination || null
+  };
+  const root = await readExportRootDirectory();
+  if (!root) throw new Error("请先点击齿轮设置默认导出目录。");
+  if (!(await ensureExportRootPermission(root))) throw new Error("默认导出目录权限已失效，请重新设置。");
+  const group = result.source_type === "product_opportunity" ? "商品机会" : "榜单";
+  const parent = await root.getDirectoryHandle(group, { create: true });
+  const dir = await newBatch(parent, base);
+  const filename = dir.name;
+  try {
+    await writeProjectFile(dir, filename + ".json", JSON.stringify(products, null, 2));
+    await writeProjectFile(dir, filename + ".xlsx", collectionXlsx(products, fields));
+    await writeProjectFile(dir, filename + ".csv", collectionCsv(products, fields));
+    await writeProjectFile(dir, "metadata.json", JSON.stringify(metadata, null, 2));
+  } catch (error) {
+    throw new Error("批次 " + filename + " 未完整写入，请重新导出。" + error.message);
   }
-  await writeProjectFile(collectionDirectory, "metadata.json", JSON.stringify(project.metadata, null, 2));
-  const filename = sourceType === "product_opportunity" ? "商品机会_热门关键词" : "products";
-  await writeProjectFile(collectionDirectory, `${filename}.json`, JSON.stringify(exportProducts, null, 2));
-  await writeProjectFile(collectionDirectory, `${filename}.xlsx`, collectionXlsx(exportProducts, exportFields));
-  await writeProjectFile(collectionDirectory, `${filename}.csv`, collectionCsv(exportProducts, exportFields));
+  if (category.key) {
+    try {
+      if (customName.trim()) localStorage.setItem(category.key, label);
+      else localStorage.removeItem(category.key);
+    } catch { /* Export is complete even when browser storage is disabled. */ }
+  }
   return {
-    folder_name: `${categoryDirectory.name}/${collectionDirectory.name}`,
-    file_name: `${filename}.xlsx`,
-    location: `${rootDirectory.name} / ${categoryDirectory.name}`,
-    product_count: exportProducts.length
+    folder_name: group + "/" + filename, file_name: filename + ".xlsx",
+    location: [root.name, group, filename].join(" / "), product_count: products.length
   };
 }
 
@@ -4369,7 +4410,7 @@ async function saveTikTokShopProductDetail(result, onProgress = () => { }) {
   if (!(await ensureExportRootPermission(directoryHandle))) throw new Error("CrawlHub 项目目录写入权限已失效，请重新关联目录。");
   const dataDirectory = await directoryHandle.getDirectoryHandle("data", { create: true });
   const productDirectory = await dataDirectory.getDirectoryHandle("tiktok_products", { create: true });
-  const productIdDirectory = await productDirectory.getDirectoryHandle(String(result.product_id), { create: true });
+  const productIdDirectory = await newBatch(productDirectory, String(result.product_id) + "_" + exportTime());
   const galleryDirectory = await productIdDirectory.getDirectoryHandle("gallery", { create: true });
   const descriptionDirectory = await productIdDirectory.getDirectoryHandle("description", { create: true });
   addTikTokProductDetailDebugLog("project_directory_ready", { directory_name: directoryHandle.name, product_id: result.product_id });
@@ -4425,11 +4466,11 @@ async function saveTikTokShopProductDetail(result, onProgress = () => { }) {
   addTikTokProductDetailDebugLog("product_json_write_complete", { product_id: result.product_id });
   if (failures.length) addTikTokProductDetailDebugLog("collection_partial", { failed_count: failures.length, total_images: imageItems.length });
   else addTikTokProductDetailDebugLog("collection_complete", { product_id: result.product_id, total_images: imageItems.length });
-  return { product: result, failures, total_images: imageItems.length };
+  return { product: result, folder: productIdDirectory.name, failures, total_images: imageItems.length };
 }
 
 function installPanel() {
-  const panelVersion = "seller-diagnostic-v1";
+  const panelVersion = "seller-diagnostic-v2";
   if (window.__crawlHubPanelHost) {
     if (window.__crawlHubPanelHost.dataset.crawlHubPanelVersion !== panelVersion) {
       stopElementSampling();
@@ -4575,6 +4616,9 @@ function installPanel() {
               <div id="templateStatus" class="collection-meta">字段模板尚未保存</div>
             </div></details>
           </div>
+          <label style="display:block;margin-top:8px">导出类目（留空自动命名）
+            <input id="exportCategory" maxlength="40" style="width:100%;padding:6px;margin-top:4px" placeholder="例如：运动与户外">
+          </label>
           <div class="actions collection-actions" style="margin-top: 7px;">
             <button id="collectCollection">采集当前页</button>
             <button id="pauseCollectionTask" class="secondary" hidden>暂停采集</button>
@@ -4711,6 +4755,9 @@ function installPanel() {
   const pauseCollectionTaskButton = shadow.querySelector("#pauseCollectionTask");
   const cancelCollectionTaskButton = shadow.querySelector("#cancelCollectionTask");
   const exportProjectButton = shadow.querySelector("#exportProject");
+  const exportName = shadow.querySelector("#exportCategory");
+  let exportScope = null;
+  let exporting = false;
   const saveCollectionTemplateButton = shadow.querySelector("#saveCollectionTemplate");
   const clearCollectionDataButton = shadow.querySelector("#clearCollectionData");
   const stateText = shadow.querySelector("#state");
@@ -4879,6 +4926,7 @@ function installPanel() {
       ? `当前：第${pageState.current_page}页 / ${pageState.total_pages}页`
       : "分页状态：未识别";
     paginationStatus.textContent = pageText;
+    exportName.parentElement.hidden = !result?.records?.length;
     if (!result) {
       collectionState.textContent = isOpportunity ? `商品机会模式：${opportunityStateLabel}（自动滚动采集）` : "尚未采集";
       metadataStatus.textContent = isOpportunity ? "页面识别：product_opportunity（关键词表头已匹配）" : "metadata：采集当前页时自动读取页面信息";
@@ -4938,8 +4986,16 @@ function installPanel() {
     } catch {
       templateStatus.textContent = "当前页面不允许保存字段模板";
     }
-    collectCollectionButton.disabled = false;
-    exportProjectButton.disabled = !result.records.length;
+    collectCollectionButton.disabled = Boolean(window.__crawlHubCollectionBusy);
+    const category = exportCategory(result);
+    const scope = category.key || result.metadata?.category_short + ":" + result.metadata?.rank_type;
+    if (exportScope !== scope) {
+      exportName.value = "";
+      exportScope = scope;
+      try { if (category.key) exportName.value = localStorage.getItem(category.key) || ""; } catch { }
+    }
+    exportName.placeholder = category.label + " · 自动加时间";
+    exportProjectButton.disabled = exporting || Boolean(window.__crawlHubCollectionBusy) || !result.records.length;
     saveCollectionTemplateButton.disabled = !result.field_template.length;
     clearCollectionDataButton.disabled = false;
   };
@@ -5635,7 +5691,7 @@ function installPanel() {
       } else if (productDetailFailureCount) {
         setMessage(`商品已保存，但有图片保存失败\n图片已保存：${saved.total_images - productDetailFailureCount} / ${saved.total_images}\n失败：${productDetailFailureCount} 张`, "error");
       } else {
-        setMessage(`商品采集完成，已保存到 data/tiktok_products/${productDetailResult.product_id}/。`, "success");
+        setMessage(`商品采集完成，已保存到 data/tiktok_products/${saved.folder}/。`, "success");
       }
     } catch (error) {
       addTikTokProductDetailDebugLog("collection_failed", { message: error?.message || "保存失败" });
@@ -5903,12 +5959,14 @@ function installPanel() {
           await reconnectPage();
           return;
         }
+        exportScope = null;
         startFreshProductOpportunityTask();
         opportunityCollectionState = "active";
         opportunityCollectionCount = 0;
         window.__crawlHubCollectionBusy = true;
         renderCollection();
         const scrollContainer = findProductOpportunityScrollContainer();
+        const filter = new URL(location.href).searchParams.get("category_infos");
         if (!scrollContainer) throw new Error("未找到商品机会列表的可滚动容器。");
         const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
         const canContinue = async () => {
@@ -5919,7 +5977,8 @@ function installPanel() {
           container: scrollContainer,
           shouldContinue: canContinue,
           collect: async () => {
-            if (!scrollContainer.isConnected || !detectProductOpportunityTable()) throw new Error("列表已变化，请重新开始采集。");
+            if (!scrollContainer.isConnected || !detectProductOpportunityTable() ||
+              new URL(location.href).searchParams.get("category_infos") !== filter) throw new Error("列表已变化，请重新开始采集。");
             const countBeforeCollect = opportunityCollectionCount;
             const collected = await collectCurrentPage();
             opportunityCollectionCount = collected.result.item_count;
@@ -6018,9 +6077,12 @@ function installPanel() {
     }
   });
   exportProjectButton.addEventListener("click", async () => {
+    if (exporting) return;
     try {
-      setMessage("请选择项目保存位置…");
-      const exported = await exportCollectionProject();
+      exporting = true;
+      exportProjectButton.disabled = true;
+      setMessage("正在新建导出批次…");
+      const exported = await exportCollectionProject(exportName.value);
       setMessage(`项目已导出：\n${exported.file_name}（${exported.product_count}条）\n\n位置：\n${exported.location}`, "success");
     } catch (error) {
       if (error?.name === "AbortError") {
@@ -6028,6 +6090,9 @@ function installPanel() {
         return;
       }
       setMessage(`项目导出失败：${error.message || "无法导出"}`, "error");
+    } finally {
+      exporting = false;
+      exportProjectButton.disabled = Boolean(window.__crawlHubCollectionBusy) || !window.__crawlHubCollectionPreview?.records?.length;
     }
   });
   clearCollectionDataButton.addEventListener("click", () => {

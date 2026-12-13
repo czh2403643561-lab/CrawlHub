@@ -117,10 +117,69 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp, sync_playwr
     assert diag["events"][-1]["phase"] == "completed"
     assert page.evaluate("fetch===beforeHooks[0] && XMLHttpRequest.prototype.send===beforeHooks[1]")
     print("PASS diagnostic file, fetch/XHR, redaction, cleanup", diag["counters"])
+    # Real Chromium origin-private filesystem. Freeze the clock to force collisions.
+    batches = page.evaluate("""async () => {
+      const root = window.__crawlHubExportRootDirectory = await navigator.storage.getDirectory();
+      const old = await root.getDirectoryHandle("商品机会",{create:true});
+      const legacy = await old.getDirectoryHandle("热门关键词",{create:true});
+      const sentinel = await legacy.getFileHandle("metadata.json",{create:true});
+      const w = await sentinel.createWritable(); await w.write("unchanged"); await w.close();
+      const Native = Date;
+      window.Date = class extends Native {constructor(...args){super(...(args.length?args:[2026,0,2,3,4,5]))}};
+      const preview = window.__crawlHubCollectionPreview;
+      preview.metadata.url = location.href + '?category_infos=[{"cate_id":123,"level":2}]&token=PRIVATE';
+      const save = __crawlHub.exportCollectionProject;
+      try {
+        const list = await Promise.all([save("女装/内衣"),save("女装/内衣")]);
+        if(localStorage.getItem("crawlHub.exportLabel..2-123")!=="女装内衣") throw Error("label");
+        preview.metadata.url = location.href + '?category_infos=[{"cate_id":456,"level":2}]';
+        list.push(await save(),await save("运动与户外"));
+        window.__crawlHubCollectionPreview = {source_type:"table",records:[{"排名":1,"商品名称":"Demo"}],
+          metadata:{category_short:"箱包",rank_type:"总榜",url:location.href}};
+        list.push(await save(),await save());
+        const entries = [];
+        for(const item of list) {
+          let dir = root;
+          for(const name of item.folder_name.split('/')) dir = await dir.getDirectoryHandle(name);
+          const files = [];
+          for await (const [name,h] of dir.entries()) {
+            const f = await h.getFile();
+            if (!f.size) throw Error("empty output");
+            files.push(name);
+            if (name==="metadata.json"){
+              const metadata = await f.text();
+              if (metadata.includes("PRIVATE") || JSON.parse(metadata).row_count!==item.product_count)
+                throw Error("metadata");
+            }
+          }
+          if(files.length!==4 || !files.includes(item.file_name)) throw Error("missing files");
+          entries.push(item.folder_name);
+        }
+        if(await (await sentinel.getFile()).text()!=="unchanged") throw Error("overwrite");
+        return entries;
+      } finally {window.Date=Native;window.__crawlHubCollectionPreview=preview}
+    }""")
+    assert len(set(batches)) == 6
+    assert "商品机会/女装内衣_热门关键词_2026-01-02_03-04-05_2" in batches
+    assert "榜单/箱包_总榜_2026-01-02_03-04-05_2" in batches
+    assert "运动与户外" in batches[3] and "运动与户外" not in batches[2]
+    print("PASS Chromium filesystem, 6 distinct batches, 24 files, legacy untouched")
+    page.click("#collectionMode")
+    assert page.input_value("#exportCategory") == "运动与户外"
+    page.fill("#exportCategory", "测试批次")
+    page.click("#exportProject")
+    page.locator("#message").filter(has_text="测试批次_热门关键词").wait_for()
+    print("PASS category recall and export via panel")
     # Access private serializers only in the isolated offline test.
     source = (ext/"analyzer.js").read_text("utf8")
     page.evaluate(source.replace("restoreCollectionSession();\ntry {",
-        "window.offlineFields=productOpportunityExportFields;\ntry {"))
+        "window.offlineFields=productOpportunityExportFields;window.saveDetail=saveTikTokShopProductDetail;\ntry {"))
+    assert page.evaluate("""async () => {
+        const obj={product_id:'123456',gallery:[],description:{images:[]}};
+        const a=await saveDetail(obj),b=await saveDetail(obj);
+        return a.folder!==b.folder;
+    }""")
+    print("PASS repeated detail JSON saves in separate directories (no images)")
     files = page.evaluate("""result=>{
         const api=window.__crawlHub, rows=api.collectionProjectData(result).products;
         return [rows,api.collectionCsv(rows,offlineFields),Array.from(api.collectionXlsx(rows,offlineFields))];
