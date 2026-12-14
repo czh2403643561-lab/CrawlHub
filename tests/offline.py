@@ -226,6 +226,27 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp, sync_playwr
             for key in ("GMV", "点击次数", "点击率"):
                 assert all(str(r[key]) == str(v[head.index(key)]) for r,v in zip(recs,items)), key
             print("PASS", f.stem, len(recs), "GMV, clicks, CTR")
+    page.evaluate("__crawlHub.clearCollectionData()")
+    page.reload()
+    page.evaluate(source)
+    def rank_page(start, titles):
+        body = "".join(f'<tr><td>{i+1}</td><td><a href="https://shop.tiktok.com/view/product/12345678901234567{start+i}?token=PRIVATE">{name}</a></td><td>£10</td><td>9k+</td></tr>'
+                       for i,name in enumerate(titles))
+        page.evaluate("s=>document.body.innerHTML=s", f'<div>{start}-{start+len(titles)-1}/5</div><table><thead><tr><th>排名</th><th>商品</th><th>GMV</th><th>销量</th></tr></thead><tbody>{body}</tbody></table>')
+        return page.evaluate(collect)
+    first = rank_page(1, ["one","two"])
+    assert first["records"][0]["销量原文"] == "9k+"
+    assert first["records"][0]["商品链接"] == "https://shop.tiktok.com/view/product/123456789012345671"
+    last = rank_page(5, ["five"])
+    assert last["pagination"]["page_numbers"] == [1,3] and last["item_count"] == 3, last["pagination"]
+    assert any("页码" in w for w in last["pagination"]["warnings"])
+    all_rows = rank_page(3, ["three","four"])
+    assert all_rows["item_count"] == 5 and all_rows["pagination"]["page_numbers"] == [1,2,3]
+    changed = rank_page(3, ["updated","four"])
+    assert changed["item_count"] == 5 and changed["records"][2]["商品名称"] == "updated"
+    page.evaluate("__crawlHub.clearCollectionData()")
+    assert rank_page(1, ["new","batch"])["item_count"] == 2
+    print("PASS short final page, gaps, repeated ranks, page replacement, reset, link and units")
     assert not errors, errors
     ctx.close()
     print("PASS close and no page errors")

@@ -767,6 +767,7 @@ function collectPageData() {
           ?? (hasVideoColumn ? videoColumn.index : undefined),
       creator: fieldTemplate.find((field) => field.key === "creator" && field.available)?.column_index
     };
+    const unitsColumn = columns.find(col => /^(销量|售出件数|商品销量|units sold)$/i.test(col.header.trim()));
     const records = dataRows.map((row, rowIndex) => {
       const cells = cellDetails(row);
       const productDetails = productColumn?.score ? parseProductDetails(cells[productColumn.index]?.text || "") : null;
@@ -794,6 +795,20 @@ function collectPageData() {
         ...(creatorContent?.creator ? { creator: creatorContent.creator } : {})
       };
       if (Object.keys(relatedContent).length) record["关联内容"] = relatedContent;
+      if (unitsColumn) record["销量原文"] = cells[unitsColumn.index]?.text || null;
+      if (productColumn?.score >= 100) {
+        const links = new Map();
+        for (const anchor of row.children[productColumn.index]?.querySelectorAll("a[href]") || []) {
+          try {
+            const url = new URL(anchor.href);
+            const id = url.pathname.match(/\/(?:product|view\/product)\/(\d+)\/?$/)?.[1];
+            if (id && url.protocol === "https:" && /(^|\.)tiktok\.com$/i.test(url.hostname))
+              links.set(id, url.origin + url.pathname);
+          } catch { /* No usable product link. */ }
+        }
+        if (links.size === 1) [record["商品ID"], record["商品链接"]] = links.entries().next().value;
+        record["链接状态"] = links.size === 1 ? "同格提取" : links.size ? "多个商品ID" : "未取得";
+      }
       if (videoContent?.video) record["视频"] = videoContent.videos || [];
       return record;
     });
@@ -2759,17 +2774,21 @@ function detectPaginationState() {
   };
   const compactText = (value) => String(value || "").replace(/\s+/g, " ").trim();
   const exactTextElements = Array.from(document.body?.querySelectorAll("*") || []).filter(isVisible).map((element) => ({ element, text: compactText(element.innerText || element.textContent) }));
-  const rangeMatch = exactTextElements.map((item) => ({ ...item, match: item.text.match(/^(\d+)\s*[-–—~]\s*(\d+)\s*[/／]\s*(\d+)$/) })).find((item) => item.match);
+  const rangeMatch = exactTextElements.map((item) => ({ ...item, match: item.text.replace(/,(?=\d{3}\b)/g, "").match(/^(\d+)\s*[-–—~]\s*(\d+)\s*(?:[/／]|of)\s*(\d+)$/i) })).find((item) => item.match);
   const perPageMatch = exactTextElements.map((item) => ({ ...item, match: item.text.match(/^(\d+)\s*[/／]\s*(?:page|页)$/i) })).find((item) => item.match);
   const rangeStart = rangeMatch ? Number(rangeMatch.match[1]) : null;
   const rangeEnd = rangeMatch ? Number(rangeMatch.match[2]) : null;
   const totalItems = rangeMatch ? Number(rangeMatch.match[3]) : null;
-  const itemsPerPage = perPageMatch ? Number(perPageMatch.match[1]) : (rangeStart !== null && rangeEnd !== null ? rangeEnd - rangeStart + 1 : null);
+  const previousSize = window.__crawlHubCollectionEnvironment?.items_per_page;
+  const lastPartial = rangeStart > 1 && rangeEnd === totalItems;
+  const itemsPerPage = perPageMatch ? Number(perPageMatch.match[1])
+    : lastPartial ? (previousSize && (rangeStart - 1) % previousSize === 0 ? previousSize : null)
+    : rangeStart ? rangeEnd - rangeStart + 1 : null;
   const interactive = Array.from(document.querySelectorAll("button, a, [role='button'], [role='link']")).filter(isVisible);
   const currentControl = interactive.find((element) => element.getAttribute("aria-current") === "page")
     || interactive.find((element) => element.getAttribute("aria-selected") === "true" && /^\d+$/.test(compactText(element.textContent)))
     || interactive.find((element) => /(?:^|[-_\s])(active|current|selected)(?:$|[-_\s])/i.test(String(element.className || "")) && /^\d+$/.test(compactText(element.textContent)));
-  const currentFromControl = currentControl ? Number(compactText(currentControl.textContent)) : null;
+  const currentFromControl = Number(compactText(currentControl?.textContent)) || null;
   const currentPage = rangeStart && itemsPerPage ? Math.ceil(rangeStart / itemsPerPage) : currentFromControl;
   const totalPages = totalItems && itemsPerPage ? Math.ceil(totalItems / itemsPerPage) : null;
 
@@ -2797,7 +2816,10 @@ function detectPaginationState() {
 
 function collectionEnvironment(result, pagination) {
   return {
-    page: `${location.origin || ""}${location.pathname || ""}`,
+    page: location.origin + location.pathname,
+    day: exportTime().slice(0, 10),
+    filters: [...new URLSearchParams(location.search)].filter(([key]) =>
+      /^(?:shop_region|category_infos|category_id|date|start_date|end_date|period|sort_field|sort_order|tab)$/i.test(key)).sort(),
     title: document.title || "",
     category_full: result.metadata?.category_full || null,
     source_type: result.source_type,
@@ -2839,6 +2861,7 @@ function writeCollectionTaskSessions(sessions) {
 }
 
 function applyCollectionTaskSnapshot(identity, snapshot, status = "active") {
+  if (snapshot?.environment?.day !== exportTime().slice(0, 10)) return false;
   const result = snapshot?.result;
   if (!result || !Array.isArray(snapshot.pages)) return false;
   window.__crawlHubManualCollectionPages = snapshot.pages;
@@ -2895,34 +2918,10 @@ async function activateCollectionTask(identity, metadata = {}) {
   const sessions = readCollectionTaskSessions();
   const session = sessions.tasks[identity.task_id];
   if (session?.url === location.href && applyCollectionTaskSnapshot(identity, session, session.status || "active")) return true;
-  try {
-    const stored = await projectStorageRequest("crawlHub:read-project", { project_id: identity.task_id });
-    if (applyStoredCollectionTask(identity, stored.project)) return true;
-    const legacy = await projectStorageRequest("crawlHub:read-project", { project_id: legacyProjectFolderName({ ...metadata, category_short: identity.category }) });
-    if (applyStoredCollectionTask(identity, legacy.project)) return true;
-  } catch { }
+  // A fresh tab or an explicitly cleared task must not inherit an older export.
   clearActiveTaskView();
   window.__crawlHubActiveTask = { ...identity, status: "active", collected_count: 0 };
   return false;
-}
-
-function applyStoredCollectionTask(identity, project) {
-  const storedTask = project?.task;
-  if (storedTask?.snapshot && applyCollectionTaskSnapshot(identity, storedTask.snapshot, storedTask.status || "active")) return true;
-  if (!Array.isArray(project?.products) || !project.products.length) return false;
-  const records = project.products.map((product) => Object.fromEntries(projectProductFields.map((field) => [field.label, product[field.key] ?? null])));
-  const result = {
-    metadata: project.metadata || {},
-    source_type: "restored_session",
-    item_count: records.length,
-    raw_columns: projectProductFields.map((field, index) => ({ header: field.label, column_index: index })),
-    field_template: projectProductFields.map((field, index) => ({ key: field.key, label: field.label, value_type: "text", source_header: field.label, column_index: index, available: records.some((record) => record[field.label] !== null && record[field.label] !== ""), match_confidence: "restored" })),
-    records,
-    preview_records: records.slice(0, 5),
-    pagination: { current_page: null, total_items: records.length, items_per_page: null, total_pages: null, collected_pages: 1 },
-    project_id: project.project_id || identity.task_id
-  };
-  return applyCollectionTaskSnapshot(identity, { pages: [{ key: "restored-project", page: null, result }], result }, storedTask?.status || "active");
 }
 
 function clearCollectionData() {
@@ -3002,38 +3001,54 @@ async function collectCurrentPage() {
     await activateCollectionTask(nextTask, result.metadata);
   }
   window.__crawlHubActiveTask = { ...nextTask, status: "active", collected_count: window.__crawlHubActiveTask?.collected_count || 0 };
-  const existingPages = Array.isArray(window.__crawlHubManualCollectionPages) ? window.__crawlHubManualCollectionPages : [];
+  let existingPages = Array.isArray(window.__crawlHubManualCollectionPages) ? window.__crawlHubManualCollectionPages : [];
   const previousEnvironment = window.__crawlHubCollectionEnvironment;
   if (existingPages.length && previousEnvironment && previousEnvironment.signature !== JSON.stringify(environment)) {
     if (result.source_type !== "product_opportunity") {
-      const confirmed = window.confirm("当前任务的分页或页面结构发生变化。\n旧任务数据会保留，本次将重新记录当前页面结果。\n\n是否继续？");
+      const confirmed = window.confirm("当前任务的分页或页面结构发生变化。\n继续会从当前页重新计数，如需保留旧预览请先导出。\n\n是否继续？");
       if (!confirmed) return { cancelled: true, result: window.__crawlHubCollectionPreview || null, pagination, duplicate: false };
     }
     clearCollectionData();
+    existingPages = [];
     window.__crawlHubActiveTask = { ...nextTask, status: "active", collected_count: 0 };
   }
   const opportunity = result.source_type === "product_opportunity";
-  const pageKey = opportunity ? null : pagination.current_page ? `page:${pagination.current_page}` : `records:${JSON.stringify(result.records)}`;
-  if (!Array.isArray(window.__crawlHubManualCollectionPages)) window.__crawlHubManualCollectionPages = [];
-  const alreadyCollected = opportunity
-    ? JSON.stringify(existingPages.at(-1)?.result.records) === JSON.stringify(result.records)
-    : existingPages.some((page) => page.key === pageKey);
+  const pageKey = pagination.current_page ? "page:" + pagination.current_page
+    : pagination.range_start ? "start:" + pagination.range_start : null;
+  const index = opportunity ? existingPages.length - 1 : existingPages.findIndex(page =>
+    pageKey ? page.key === pageKey : JSON.stringify(page.result.records) === JSON.stringify(result.records));
+  const alreadyCollected = JSON.stringify(existingPages[index]?.result.records) === JSON.stringify(result.records);
+  const pages = existingPages.slice();
   if (!alreadyCollected) {
-    window.__crawlHubManualCollectionPages.push({
-      key: pageKey,
-      page: pagination.current_page,
-      result
-    });
+    const entry = { key: pageKey, page: pagination.current_page, result };
+    if (!opportunity && index >= 0) pages[index] = entry;
+    else pages.push(entry);
   }
-  const pages = window.__crawlHubManualCollectionPages;
+  if (!opportunity) pages.sort((a, b) => (a.page ?? Infinity) - (b.page ?? Infinity));
   const seen = new Set();
+  const ranks = new Set();
+  const warnings = new Set();
   const records = [];
-  pages.forEach((page) => page.result.records.forEach((record) => {
-    const key = opportunity ? JSON.stringify(record) : record["排名"] ?? JSON.stringify([record["商品名称"], record["店铺"], record["图片"]]);
-    if (seen.has(key)) return;
+  for (const page of pages) for (const record of page.result.records) {
+    const key = JSON.stringify(record);
+    if (seen.has(key)) {
+      if (!opportunity) warnings.add("跨页出现相同行，已去重");
+      continue;
+    }
     seen.add(key);
+    if (record["排名"] != null) {
+      if (ranks.has(record["排名"])) warnings.add("排名重复，已保留不同记录");
+      ranks.add(record["排名"]);
+    }
     records.push(record);
-  }));
+  }
+  const numbers = pages.map(page => page.page).filter(Number.isInteger);
+  if (!opportunity) {
+    if (!pagination.total_items || numbers.length !== pages.length) warnings.add("分页总量未核实");
+    if (numbers.some((n, i) => n !== i + 1)) warnings.add("页码不连续，请补采");
+    if (pagination.total_items && records.length !== pagination.total_items)
+      warnings.add("已采 " + records.length + "/" + pagination.total_items);
+  }
   const merged = {
     ...result,
     source_type: result.source_type === "product_opportunity" ? result.source_type : pages.length > 1 ? "manual_paginated_table" : result.source_type,
@@ -3045,11 +3060,14 @@ async function collectCurrentPage() {
       total_items: pagination.total_items,
       items_per_page: pagination.items_per_page,
       total_pages: pagination.total_pages,
-      collected_pages: pages.length
+      collected_pages: pages.length,
+      page_numbers: opportunity ? [] : numbers,
+      warnings: [...warnings]
     }
   };
   const environmentSnapshot = { ...environment, signature: JSON.stringify(environment) };
   const savedProject = await saveInternalProject(merged, { identity: nextTask, pages, environment: environmentSnapshot });
+  window.__crawlHubManualCollectionPages = pages;
   merged.project_id = savedProject.project_id;
   window.__crawlHubCollectionEnvironment = environmentSnapshot;
   window.__crawlHubCollectionFieldTemplate = result.field_template;
@@ -3085,6 +3103,10 @@ const projectProductFields = [
   { key: "similar_products", label: "同款商品数" },
   { key: "videos", label: "视频", value_type: "object" },
   { key: "related_content", label: "关联内容", value_type: "object" },
+  { key: "product_id", label: "商品ID" },
+  { key: "product_url", label: "商品链接" },
+  { key: "link_status", label: "链接状态" },
+  { key: "units_sold_raw", label: "销量原文" },
   { key: "keyword", label: "关键词" },
   { key: "category", label: "类目" },
   { key: "source", label: "线索来源" },
@@ -3137,6 +3159,10 @@ function collectionProjectData(result) {
     rank: record["排名"] ?? null,
     rank_change: record["排名变化"] ?? null,
     product_name: record["商品名称"] ?? null,
+    product_id: record["商品ID"] ?? null,
+    product_url: record["商品链接"] ?? null,
+    link_status: record["链接状态"] ?? "未取得",
+    units_sold_raw: record["销量原文"] ?? null,
     image: record["图片"] ?? null,
     price: record["价格范围"] ?? null,
     rating: record["商品评分"] ?? null,
@@ -3201,19 +3227,6 @@ function restoreCollectionSession() {
         return false;
       }
       return applyCollectionTaskSnapshot(collectionTaskIdentity(saved.result?.metadata || {}), saved, saved.status || "active");
-    }
-    const legacy = JSON.parse(sessionStorage.getItem("crawlHub.collection.session.v1") || "null");
-    if (legacy?.url === location.href && legacy.result && Array.isArray(legacy.pages)) {
-      if (isProductOpportunitySnapshot(legacy)) {
-        sessionStorage.removeItem("crawlHub.collection.session.v1");
-        return false;
-      }
-      const identity = collectionTaskIdentity(legacy.result.metadata || {});
-      const migrated = { ...legacy, task_id: identity.task_id, status: "active" };
-      sessions.active_task_id = identity.task_id;
-      sessions.tasks[identity.task_id] = migrated;
-      writeCollectionTaskSessions(sessions);
-      return applyCollectionTaskSnapshot(identity, migrated, "active");
     }
     return false;
   } catch {
@@ -3522,14 +3535,6 @@ async function findDirectory(parent, name) {
     if (error?.name === "NotFoundError") return null;
     throw error;
   }
-}
-
-function legacyProjectFolderName(metadata) {
-  const shortName = String(metadata.category_short || metadata.category || "未识别").replace(/[\\/:*?"<>|]/g, "_").replace(/\s+/g, " ").trim() || "未识别";
-  const createdAt = new Date(metadata.created_at);
-  const date = Number.isNaN(createdAt.valueOf()) ? new Date() : createdAt;
-  const localDate = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-  return `${shortName}_${localDate}`;
 }
 
 async function exportCollectionProject(customName = "") {
@@ -4470,7 +4475,7 @@ async function saveTikTokShopProductDetail(result, onProgress = () => { }) {
 }
 
 function installPanel() {
-  const panelVersion = "seller-diagnostic-v2";
+  const panelVersion = "seller-diagnostic-v3";
   if (window.__crawlHubPanelHost) {
     if (window.__crawlHubPanelHost.dataset.crawlHubPanelVersion !== panelVersion) {
       stopElementSampling();
@@ -4894,7 +4899,7 @@ function installPanel() {
     collectionAdvanced.classList.remove("rank-diagnostics");
     if (!isOpportunity) {
       rankType.textContent = `当前榜单：${visibleRankType() || activeTask?.rank_type || result?.metadata?.rank_type || "未识别"}`;
-      rankState.textContent = `状态：${rankUserState}`;
+      rankState.textContent = "状态：" + (result?.pagination?.warnings?.join(" · ") || rankUserState);
     }
     if (isOpportunity) opportunityState.textContent = `状态：${opportunityUserState}`;
     if (previousCollectionPageType !== pageType) collectionAdvanced.open = false;
