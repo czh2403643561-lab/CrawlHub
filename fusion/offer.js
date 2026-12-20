@@ -1,3 +1,4 @@
+import { readPlanning } from "./planning";
 import { extractProductSnapshot } from "./extractor";
 import { startPanel } from "./panel/app";
 import { logo } from "./panel/ui";
@@ -51,14 +52,21 @@ function install() {
           picks = undefined;
           mark(key, null);
         }
-        return s;
+        let planning;
+        try {
+          planning = readPlanning();
+        } catch {
+          /* Keep downloads available on changed layouts. */
+        }
+        return { snapshot: s, planning };
       })();
       cached = next;
       next.catch(() => {
         if (cached === next) cached = force ? previous : null;
       });
     }
-    return cached.then((snapshot) => ({
+    return cached.then(({ snapshot, planning }) => ({
+      planning,
       ok: true,
       snapshot,
       selected: picks,

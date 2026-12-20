@@ -1,4 +1,90 @@
 (() => {
+  // fusion/planning.js
+  function literal(text, key) {
+    const match = new RegExp('"' + key + '"\\s*:\\s*([\\[{])').exec(text);
+    if (!match) return;
+    const start = match.index + match[0].length - 1;
+    let quoted = false, depth = 0;
+    for (let i = start; i < text.length && i - start < 4e6; i++) {
+      const c = text[i];
+      if (quoted && c === "\\") {
+        i++;
+        continue;
+      }
+      if (c === '"') quoted = !quoted;
+      if (quoted) continue;
+      if (c === "[" || c === "{") depth++;
+      if ((c === "]" || c === "}") && !--depth) {
+        try {
+          return JSON.parse(text.slice(start, i + 1));
+        } catch {
+          return;
+        }
+      }
+    }
+  }
+  function imageUrl(url2) {
+    if (typeof url2 !== "string") return "";
+    const value = url2.replace(/^\/\//, "https://");
+    return /^https:\/\/(?:[\w-]+\.)*(?:alicdn\.com|1688\.com|taobaocdn\.com)\//i.test(
+      value
+    ) ? value : "";
+  }
+  function clean(value) {
+    return typeof value === "string" || typeof value === "number" ? String(value).trim() : "";
+  }
+  function readVariants(text) {
+    const dims = literal(text, "skuProps"), map = literal(text, "skuInfoMap");
+    if (!Array.isArray(dims) || !dims.length || !dims.every((d) => Array.isArray(d?.value)) || !map || Array.isArray(map))
+      return;
+    const rows = [];
+    for (const [key, v] of Object.entries(map)) {
+      if (!v || typeof v !== "object") return;
+      const parts = (clean(v.specAttrs) || key).split(/&gt;|>/).map(clean);
+      const matched = dims.map(
+        (d, i) => d.value.filter((o) => clean(o?.name) === parts[i])
+      );
+      const unique2 = parts.length === dims.length && matched.every((m) => m.length === 1);
+      const images = unique2 ? matched.map((m) => imageUrl(m[0].imageUrl)).filter(Boolean) : [];
+      const price = clean(v.price), sale = clean(v.discountPrice);
+      rows.push({
+        name: parts.join(" / "),
+        image: images[0] || "",
+        price: sale || price,
+        regular: sale && price && Number(sale) !== Number(price) ? price : "",
+        zero: String(v.canBookCount) === "0"
+      });
+    }
+    if (rows.length) return { names: dims.map((d) => clean(d.prop)), rows };
+  }
+  function table(sel) {
+    return [...document.querySelector(sel)?.rows || []].map(
+      (row2) => [...row2.cells].map((c) => c.innerText.trim().replace(/\s+/g, " "))
+    );
+  }
+  function readPlanning() {
+    const attributes = [];
+    for (const cells of table(".attr-descriptions table")) {
+      for (let i = 0; i + 1 < cells.length; i += 2)
+        if (cells[i] && cells[i + 1]) attributes.push([cells[i], cells[i + 1]]);
+    }
+    let variants;
+    for (const script of document.scripts) {
+      if (script.src) continue;
+      const text = script.textContent;
+      if (!text.includes('"skuInfoMap"') || !text.includes('"skuProps"'))
+        continue;
+      const next = readVariants(text);
+      if (!next) continue;
+      if (variants) {
+        variants = void 0;
+        break;
+      }
+      variants = next;
+    }
+    return { attributes, pack: table(".offer-pack-info-list table"), variants };
+  }
+
   // fusion/shared/constants.ts
   var EXTRACTOR_VERSION = "0.16.2";
 
@@ -19,25 +105,25 @@
   function canonicalizeUrl(raw, baseUrl = typeof location !== "undefined" ? location.href : "https://detail.1688.com/") {
     if (!raw || raw.startsWith("data:") || raw.startsWith("blob:")) return "";
     try {
-      const url = new URL(raw.replace(/^\/\//, "https://"), baseUrl);
-      url.hash = "";
-      for (const key of [...url.searchParams.keys()]) {
+      const url2 = new URL(raw.replace(/^\/\//, "https://"), baseUrl);
+      url2.hash = "";
+      for (const key of [...url2.searchParams.keys()]) {
         if (RESIZE_PARAM_NAMES.has(key.toLowerCase()) || /^spm|^scene|^from|^wh|^quality|^format/i.test(key)) {
-          url.searchParams.delete(key);
+          url2.searchParams.delete(key);
         }
       }
-      return url.toString();
+      return url2.toString();
     } catch {
       return "";
     }
   }
   function upgradeImageUrl(raw) {
-    const url = canonicalizeUrl(raw);
-    if (!url) return "";
-    return url.replace(/_\d+x\d+(?=\.[a-z0-9]+$)/i, "").replace(/_\.webp(?=\?|$)/i, "").replace(/_sum\.jpg(?=\?|$)/i, "").replace(/\?x-oss-process=[^&]+/i, "");
+    const url2 = canonicalizeUrl(raw);
+    if (!url2) return "";
+    return url2.replace(/_\d+x\d+(?=\.[a-z0-9]+$)/i, "").replace(/_\.webp(?=\?|$)/i, "").replace(/_sum\.jpg(?=\?|$)/i, "").replace(/\?x-oss-process=[^&]+/i, "");
   }
-  function inferMime(url, fallback = "image/jpeg") {
-    const path = url.split("?")[0].toLowerCase();
+  function inferMime(url2, fallback = "image/jpeg") {
+    const path = url2.split("?")[0].toLowerCase();
     if (path.endsWith(".png")) return "image/png";
     if (path.endsWith(".webp")) return "image/webp";
     if (path.endsWith(".gif")) return "image/gif";
@@ -46,8 +132,8 @@
     if (path.endsWith(".webm")) return "video/webm";
     return fallback;
   }
-  function inferExtension(url, mime) {
-    const path = url.split("?")[0].toLowerCase();
+  function inferExtension(url2, mime) {
+    const path = url2.split("?")[0].toLowerCase();
     const match = path.match(/\.([a-z0-9]{2,5})$/);
     if (match) return match[1] === "jpeg" ? "jpg" : match[1];
     if (mime.includes("png")) return "png";
@@ -129,9 +215,9 @@
     }
     return "";
   }
-  function isProductMediaUrl(url) {
+  function isProductMediaUrl(url2) {
     try {
-      const parsed = new URL(url, location.href);
+      const parsed = new URL(url2, location.href);
       return PRODUCT_IMAGE_HOST_HINTS.some((hint) => parsed.hostname === hint || parsed.hostname.endsWith("." + hint)) || parsed.hostname === location.hostname;
     } catch {
       return false;
@@ -149,15 +235,15 @@
   function elementDimensions(element) {
     const image = element;
     const rect = element.getBoundingClientRect?.();
-    const width = Number(image.naturalWidth || image.width || rect?.width || element.getAttribute("width") || 0);
+    const width2 = Number(image.naturalWidth || image.width || rect?.width || element.getAttribute("width") || 0);
     const height = Number(image.naturalHeight || image.height || rect?.height || element.getAttribute("height") || 0);
     return {
-      width: Number.isFinite(width) ? Math.round(width) : 0,
+      width: Number.isFinite(width2) ? Math.round(width2) : 0,
       height: Number.isFinite(height) ? Math.round(height) : 0
     };
   }
-  function isProductUrl(url) {
-    return isProductMediaUrl(url) && !/\.svg(?:\?|$)/i.test(url);
+  function isProductUrl(url2) {
+    return isProductMediaUrl(url2) && !/\.svg(?:\?|$)/i.test(url2);
   }
   function isExcludedElement(element, root) {
     let current = element;
@@ -168,9 +254,9 @@
     }
     return false;
   }
-  function isRejectedByMediaRules(url, dimensions, region) {
-    if (!isProductUrl(url)) return true;
-    const lower = url.toLowerCase();
+  function isRejectedByMediaRules(url2, dimensions, region) {
+    if (!isProductUrl(url2)) return true;
+    const lower = url2.toLowerCase();
     if (/(?:_sum\.jpg|_b\.(?:jpg|jpeg|png|webp)|_80x80|_60x60|_40x40|icon|logo|taobao|service|return)/i.test(lower)) return true;
     if (/(?:-\d{1,3}-\d{1,3}\.(?:jpg|jpeg|png|webp))(?:\?|$)/i.test(lower)) return true;
     if ((region === "detail" || region === "gallery") && dimensions.width > 0 && dimensions.height > 0 && Math.max(dimensions.width, dimensions.height) < 300) return true;
@@ -262,10 +348,10 @@
       const background = getComputedStyle(element).backgroundImage;
       const match = background.match(/url\(["']?(.*?)["']?\)/i);
       if (!match) continue;
-      const url = canonicalizeUrl(match[1]);
+      const url2 = canonicalizeUrl(match[1]);
       const dimensions = elementDimensions(element);
-      if (isRejectedByMediaRules(url, dimensions, region)) continue;
-      assets.push({ url, ...dimensions, mime: inferMime(url), element, region, evidence: ["dom-region-background"] });
+      if (isRejectedByMediaRules(url2, dimensions, region)) continue;
+      assets.push({ url: url2, ...dimensions, mime: inferMime(url2), element, region, evidence: ["dom-region-background"] });
     }
     return assets;
   }
@@ -278,13 +364,13 @@
     });
     for (const element of imageElements) {
       if (isExcludedElement(element, root)) continue;
-      const url = imageUrlFromElement(element);
+      const url2 = imageUrlFromElement(element);
       const dimensions = elementDimensions(element);
-      if (isRejectedByMediaRules(url, dimensions, region)) continue;
+      if (isRejectedByMediaRules(url2, dimensions, region)) continue;
       assets.push({
-        url,
+        url: url2,
         ...dimensions,
-        mime: inferMime(url, element.currentSrc?.includes(".png") ? "image/png" : "image/jpeg"),
+        mime: inferMime(url2, element.currentSrc?.includes(".png") ? "image/png" : "image/jpeg"),
         element,
         region,
         sourceRegion: `${root.id} ${root.className}`.trim().slice(0, 160),
@@ -302,10 +388,10 @@
       const rect = element.getBoundingClientRect();
       const absoluteTop = rect.top + (window.scrollY || 0);
       if (absoluteTop + Math.max(rect.height, 1) < anchorTop - 120) continue;
-      const url = imageUrlFromElement(element);
+      const url2 = imageUrlFromElement(element);
       const dimensions = elementDimensions(element);
-      if (isRejectedByMediaRules(url, dimensions, "detail")) continue;
-      assets.push({ url, ...dimensions, mime: inferMime(url), element, region: "detail", evidence: ["detail-anchor-following-image"] });
+      if (isRejectedByMediaRules(url2, dimensions, "detail")) continue;
+      assets.push({ url: url2, ...dimensions, mime: inferMime(url2), element, region: "detail", evidence: ["detail-anchor-following-image"] });
     }
     return assets;
   }
@@ -316,10 +402,10 @@
       const sources = [video.currentSrc, video.src, ...[...video.querySelectorAll("source")].map((source) => attr(source, ["src", "data-src"]))];
       const posterUrl = canonicalizeUrl(video.poster);
       for (const raw of sources) {
-        const url = canonicalizeUrl(raw);
-        if (!url || !isProductMediaUrl(url) && !/^https:\/\/cloud\.video\.taobao\.com\/play\//i.test(url)) continue;
-        if (!/\.(mp4|webm)(?:\?|$)/i.test(url) && !video.querySelector('source[type="video/mp4"]')) continue;
-        result.push({ url, width: video.videoWidth, height: video.videoHeight, mime: inferMime(url, "video/mp4"), element: video, region: "video", evidence: ["gallery-video"], posterUrl });
+        const url2 = canonicalizeUrl(raw);
+        if (!url2 || !isProductMediaUrl(url2) && !/^https:\/\/cloud\.video\.taobao\.com\/play\//i.test(url2)) continue;
+        if (!/\.(mp4|webm)(?:\?|$)/i.test(url2) && !video.querySelector('source[type="video/mp4"]')) continue;
+        result.push({ url: url2, width: video.videoWidth, height: video.videoHeight, mime: inferMime(url2, "video/mp4"), element: video, region: "video", evidence: ["gallery-video"], posterUrl });
       }
     }
     return result;
@@ -377,8 +463,8 @@
     const variants = [];
     const seen = /* @__PURE__ */ new Set();
     for (const root of roots) {
-      for (const table of [...root.querySelectorAll("table")]) {
-        const rows = [...table.querySelectorAll("tr")];
+      for (const table2 of [...root.querySelectorAll("table")]) {
+        const rows = [...table2.querySelectorAll("tr")];
         const headerIndex = rows.findIndex((row2) => [...row2.querySelectorAll("th,td")].some((cell) => /重量\s*[（(]?\s*g\s*[）)]?/i.test(textOf(cell))));
         if (headerIndex < 0) continue;
         const headers = [...rows[headerIndex].querySelectorAll("th,td")].map(textOf);
@@ -663,119 +749,265 @@
   }
 
   // fusion/panel/card.js
-  var MAX_BYTES = 18e6;
-  var MAX_PIXELS = 26e6;
-  function loadPhoto(asset) {
+  var ink = "#15283f";
+  var blue = "#105bb7";
+  var muted = "#50667c";
+  var width = 1880;
+  var url = (a) => a.resolved_url || a.source_url;
+  var unique = (values) => [...new Set(values.filter(Boolean))];
+  function loadPhoto(src, limit, timeout) {
     return new Promise((resolve) => {
       const image = new Image();
-      const finish = (result) => {
+      function finish() {
         clearTimeout(timer);
         image.onload = image.onerror = null;
-        resolve(result);
-      };
-      const timer = setTimeout(() => finish(null), 4500);
+        if (!image.naturalWidth || !image.naturalHeight) return resolve(null);
+        const scale = Math.min(
+          1,
+          limit / Math.max(image.naturalWidth, image.naturalHeight)
+        );
+        const c = document.createElement("canvas");
+        c.width = Math.max(1, Math.round(image.naturalWidth * scale));
+        c.height = Math.max(1, Math.round(image.naturalHeight * scale));
+        const ctx = c.getContext("2d");
+        if (!ctx) return resolve(null);
+        ctx.drawImage(image, 0, 0, c.width, c.height);
+        resolve(c);
+      }
+      const timer = setTimeout(finish, timeout);
       image.crossOrigin = "anonymous";
       image.referrerPolicy = "no-referrer";
-      image.onload = () => finish(image.naturalWidth && image.naturalHeight ? image : null);
-      image.onerror = () => finish(null);
-      image.src = asset.resolved_url || asset.source_url;
+      image.onload = image.onerror = finish;
+      image.src = src;
     });
   }
-  async function compose(title, images, price) {
-    const columns = images.length > 4 ? 3 : Math.ceil(Math.sqrt(images.length));
-    const rows = [];
-    for (let i = 0; i < images.length; i += columns) {
-      const items = images.slice(i, i + columns);
-      rows.push({
-        items,
-        width: items.reduce((w, a) => w + a.naturalWidth, 0),
-        height: Math.max(...items.map((a) => a.naturalHeight))
+  function layout(s, photos, tiles, rows, compact) {
+    const { attributes = [], pack = [], variants } = s.planning || {};
+    const c = document.createElement("canvas"), ctx = c.getContext("2d");
+    const ops = [];
+    function rect(x, y2, w, h, color) {
+      ops.push(() => {
+        ctx.fillStyle = color;
+        ctx.fillRect(x, y2, w, h);
       });
     }
-    const width = Math.max(720, ...rows.map((r) => r.width));
-    const canvas = document.createElement("canvas");
-    const ctx = canvas.getContext("2d");
-    const size = Math.round(Math.min(108, Math.max(32, width / 40)));
-    const font = `bold ${size}px "Microsoft YaHei",sans-serif`;
-    ctx.font = font;
-    const lines = [""];
-    for (const ch of title) {
-      if (ctx.measureText(lines.at(-1) + ch).width > width - size * 2)
-        lines.push("");
-      lines[lines.length - 1] += ch;
-    }
-    let top = Math.ceil(size * (1 + (lines.length + 1) * 1.4));
-    const height = rows.reduce((h, r) => h + r.height, top);
-    if (width * height > MAX_PIXELS || Math.max(width, height) > 12e3) return;
-    canvas.width = width;
-    canvas.height = height;
-    try {
-      ctx.fillStyle = "#fff";
-      ctx.fillRect(0, 0, width, height);
+    function draw(value, x, y2, w, size = 32, color = ink, bold = false) {
+      const font = (bold ? "bold " : "") + size + 'px "Microsoft YaHei",sans-serif';
       ctx.font = font;
-      ctx.fillStyle = "#15181c";
-      lines.forEach((line, i) => ctx.fillText(line, size, size * 1.4 * (i + 1)));
-      ctx.fillStyle = "#1361c4";
-      ctx.fillText(
-        "参考价  " + price,
-        size,
-        size * 1.4 * (lines.length + 1),
-        width - size * 2
-      );
-      for (const row2 of rows) {
-        let left = Math.floor((width - row2.width) / 2);
-        for (const image of row2.items) {
-          ctx.drawImage(
-            image,
-            left,
-            top + Math.floor((row2.height - image.naturalHeight) / 2)
-          );
-          left += image.naturalWidth;
-        }
-        top += row2.height;
+      const lines = [""];
+      for (const ch of String(value)) {
+        if (ctx.measureText(lines.at(-1) + ch).width > w) lines.push("");
+        lines[lines.length - 1] += ch;
       }
-      return await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
-    } finally {
-      canvas.width = canvas.height = 0;
+      const line = size + 9;
+      ops.push(() => {
+        ctx.fillStyle = color;
+        ctx.font = font;
+        lines.forEach((t, i) => ctx.fillText(t, x, y2 + size + line * i));
+      });
+      return y2 + lines.length * line;
     }
-  }
-  async function makeCard(snapshot, isCurrent, progress = () => {
-  }) {
-    const title = snapshot.title_cn?.trim();
-    if (!title) throw Error("缺少商品标题，请重新识别");
-    const first = snapshot.assets.main.slice(0, 6);
-    const price = snapshot.market_info?.current_price || snapshot.commercial?.price?.display || "未识别";
-    let done = 0;
-    progress("读取轮播图 0 / " + first.length);
-    const images = (await Promise.all(
-      first.map(async (asset) => {
-        const image = await loadPhoto(asset);
-        progress("读取轮播图 " + ++done + " / " + first.length);
-        return image;
-      })
-    )).filter(Boolean);
-    if (!images.length)
-      throw Error("轮播图读取失败，请检查网络或打开浏览器侧栏重试");
-    const loaded = images.length;
-    while (images.length && isCurrent()) {
-      progress(
-        (images.length === loaded ? "正在拼图 · " : "调整大小 · ") + images.length + " 张"
+    function photo(u, x, y2, w, h) {
+      const image = photos.get(u);
+      if (!image) {
+        draw("图未获取", x, y2 + 26, w, 24, muted);
+        return;
+      }
+      const k = Math.min(w / image.width, h / image.height);
+      ops.push(
+        () => ctx.drawImage(
+          image,
+          x + (w - image.width * k) / 2,
+          y2 + (h - image.height * k) / 2,
+          image.width * k,
+          image.height * k
+        )
       );
-      const blob = await compose(title, images, price);
-      if (!isCurrent()) break;
-      if (blob && blob.size <= MAX_BYTES)
-        return {
-          blob,
-          count: images.length,
-          skipped: first.length - loaded,
-          reduced: loaded - images.length
-        };
-      const target = blob?.size > MAX_BYTES ? Math.max(1, Math.floor(images.length * MAX_BYTES / blob.size)) : images.length - 1;
-      images.length = Math.min(target, images.length - 1);
     }
-    throw Error(
-      isCurrent() ? "原图过大，无法无损复制" : "商品已切换，已取消复制"
+    const price = s.commercial?.price?.display || "未获取";
+    rect(0, 0, width, 8, blue);
+    draw(
+      "1688    /    https://detail.1688.com/offer/" + s.offer_id + ".html",
+      42,
+      26,
+      1060,
+      30,
+      muted
     );
+    let y = Math.max(
+      84,
+      draw("页面价  " + price, 1120, 19, 715, 37, blue, true) + 10
+    );
+    y = draw(s.title_cn, 42, y, 1796, 43, ink, true) + 20;
+    const imageH = compact ? 216 : rows.length > 10 ? 282 : 360;
+    const pw = 1796 / tiles.length;
+    tiles.forEach((u, i) => photo(u, 42 + i * pw, y, pw - 8, imageH));
+    y += imageH + 15;
+    const relevant = attributes.filter(
+      ([k]) => !/^(颜色|规格|尺码|是否进口|品牌|货号|是否跨境|主要下游|主要销售地区|有可授权|是否IP|是否属于礼品)/.test(
+        k
+      )
+    );
+    const key = /材质|面料|尺寸|长宽|重量|净重|容量|件数|套装|规格|成分|功能|类别|品名|型号|适用|填充|里料/;
+    const important = relevant.filter(([k]) => key.test(k));
+    const attrs = [
+      ...important,
+      ...relevant.filter(([k]) => !key.test(k)).slice(0, compact ? 0 : 8)
+    ];
+    if (!attrs.length) attrs.push(...attributes.slice(0, 4));
+    y = draw("商品属性  /  节选", 42, y, 1796, 32, blue, true) + 6;
+    y = draw(
+      attrs.map((a) => a.join("  ")).join("    ·    ") || "未获取",
+      42,
+      y,
+      1796,
+      compact ? 28 : 31
+    ) + 17;
+    if (rows.length) {
+      y = draw(
+        "SKU   /   " + variants.names.join(" × ") + "     ·     " + rows.length + " 项",
+        42,
+        y,
+        1796,
+        34,
+        blue,
+        true
+      ) + 10;
+      const cols = rows.length > 4 ? 3 : 2, cw = 1800 / cols, ph = compact ? 104 : rows.length > 10 ? 128 : 144;
+      for (let i = 0; i < rows.length; i += cols) {
+        let bottom = y;
+        const start = ops.length;
+        rows.slice(i, i + cols).forEach((r, j) => {
+          const left = 42 + j * cw;
+          photo(r.image, left + 7, y + 6, ph, ph);
+          const x = left + ph + 18, space = cw - ph - 36;
+          const end = draw(
+            r.name || "名称未获取",
+            x,
+            y + 6,
+            space,
+            compact ? 27 : 30,
+            ink,
+            true
+          );
+          bottom = Math.max(
+            bottom,
+            y + ph + 12,
+            draw(
+              (r.price ? "¥" + r.price : "价格未获取") + (r.regular ? "   price  ¥" + r.regular : "") + (r.zero ? "   可订量 0" : ""),
+              x,
+              end + 4,
+              space,
+              28,
+              r.zero ? "#a04717" : blue,
+              true
+            ) + 9
+          );
+        });
+        const top = y, hh = bottom - y;
+        ops.splice(start, 0, () => {
+          ctx.fillStyle = "#eff5fc";
+          for (let j = 0; j < Math.min(cols, rows.length - i); j++)
+            ctx.fillRect(42 + j * cw, top, cw - 9, hh);
+        });
+        y = bottom + 9;
+      }
+    } else {
+      const dom = (s.sku || []).map((g) => g.name + "  " + g.values.map((v) => v.value).join(" / ")).join("    ");
+      y = draw(
+        "SKU 组合未获取" + (dom ? "    页面可见规格  " + dom : ""),
+        42,
+        y,
+        1796,
+        31,
+        "#965008"
+      ) + 10;
+    }
+    y = draw("包装表  /  非商品实测尺寸", 42, y + 6, 1796, 32, blue, true) + 7;
+    if (!pack.length) y = draw("未获取", 42, y, 1700, 29, muted);
+    for (const [index, row2] of pack.entries()) {
+      const cell = 1796 / Math.max(1, row2.length);
+      let bottom = y;
+      if (index % 2 === 0) rect(42, y, 1796, 40, "#f1f5fa");
+      for (const [i, value] of row2.entries()) {
+        const text = value.replace(/^(.+)\s+\1$/u, "$1");
+        bottom = Math.max(
+          bottom,
+          draw(
+            text || "—",
+            50 + i * cell,
+            y,
+            cell - 16,
+            compact ? 27 : 30,
+            index ? ink : muted,
+            !index
+          )
+        );
+      }
+      y = bottom + 3;
+    }
+    c.width = width;
+    c.height = Math.ceil(y + 35);
+    if (c.height > 4096) return null;
+    ctx.fillStyle = "white";
+    ctx.fillRect(0, 0, c.width, c.height);
+    for (const op of ops) op();
+    return c;
+  }
+  async function makeCard(s, isCurrent, progress = () => {
+  }) {
+    if (!s.title_cn?.trim()) throw Error("缺少商品标题，请重新识别");
+    const rows = s.planning?.variants?.rows || [];
+    if (rows.length > 60) throw Error("规格过多，请用 Agent 素材包");
+    const main = unique(s.assets.main.map(url));
+    const detail = unique(
+      s.assets.detail.filter((a) => !reviewReason(a)).map(url)
+    ).filter((u) => !main.includes(u));
+    const candidates = unique([
+      ...main.slice(0, 3),
+      ...detail.slice(0, 2),
+      ...main.slice(3, 5)
+    ]).slice(0, 5);
+    const queue = unique([...candidates, ...rows.map((r) => r.image)]);
+    const photos = /* @__PURE__ */ new Map(), total = queue.length, deadline = Date.now() + 4500;
+    async function worker() {
+      while (queue.length && isCurrent() && Date.now() < deadline) {
+        const u = queue.shift();
+        const image = await loadPhoto(
+          u,
+          candidates.includes(u) ? 680 : 200,
+          Math.max(1, deadline - Date.now())
+        );
+        photos.set(u, image);
+        progress("读取图片 " + photos.size + " / " + total);
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(6, total) }, worker));
+    if (!isCurrent()) throw Error("商品已切换");
+    const tiles = candidates.filter((u) => photos.get(u));
+    if (!tiles.length) throw Error("图片加载失败，请重试");
+    let canvas = layout(s, photos, tiles, rows, false);
+    if (!canvas || canvas.height > 2048)
+      canvas = layout(s, photos, tiles, rows, true);
+    if (!canvas) throw Error("规格过多，请用 Agent 素材包");
+    const blob = await new Promise(
+      (resolve) => canvas.toBlob(resolve, "image/png")
+    );
+    if (!isCurrent()) throw Error("商品已切换");
+    if (!blob || blob.size > 18e6) throw Error("快照过大，请用 Agent 素材包");
+    const missing = [];
+    if (!rows.length) missing.push("SKU 组合");
+    else if (rows.some((r) => !photos.get(r.image))) missing.push("部分规格图");
+    if (!s.commercial?.price?.display) missing.push("价格");
+    if (!s.planning?.attributes?.length) missing.push("属性");
+    if (!s.planning?.pack?.length) missing.push("包装表");
+    const skipped = [...photos.values()].filter((v) => !v).length + queue.length;
+    if (tiles.length < candidates.length) missing.push("部分图片");
+    return {
+      blob,
+      skipped,
+      warning: missing.length ? "已复制 · " + missing.join("、") + "未获取" : ""
+    };
   }
 
   // fusion/panel/library.ts
@@ -1335,8 +1567,8 @@
       if (x.s.platform !== "1688")
         return "<footer>" + row(count + link("all", "全选")) + btn("options", I("save") + "下载已选") + "</footer>";
       return `<footer class="offer-actions">${spread(row(count + link("all", "全选常规")) + link("options", "按商品建文件夹"))}
- ${row(B("card", copying ? "生成中…" : "复制商品卡", "outline", false, "标题、参考价和前 6 张轮播图，与勾选无关") + btn("direct", "快速取图") + B("zip", "Agent 素材包", "outline"))}
- <small id="cardStatus" role="status"></small><small id="destination"></small></footer>`;
+ ${row(B("card", copying ? "生成中…" : "复制商品快照", "outline", false, "复制商品快照") + btn("direct", "快速取图") + B("zip", "Agent 素材包", "outline"))}
+ <small id="cardStatus" role="status"></small></footer>`;
     }
     function updateSelection(x) {
       const action2 = (a) => root.querySelector('[data-a="' + a + '"]');
@@ -1368,7 +1600,6 @@
         showCardState(x);
         action2("direct").disabled = copying || !!task || !n;
         action2("zip").disabled = copying || !!task || !x.all.length;
-        $("destination").textContent = "勾选仅影响存图 · Agent 包含全部图片、参数" + (x.lists.video.length ? "和视频" : "");
       }
       action2("options").disabled = copying || !!task || !(ali ? n : x.picks.size);
       if (action2("archive")) action2("archive").disabled = saving || !x.picks.size;
@@ -1432,6 +1663,7 @@
         snap = model(s, res.selected);
         snap.tabId = p.id;
         snap.cardState = res.cardState;
+        snap.planning = res.planning;
         if (s.platform === "1688") scheduleCard(snap);
         more = false;
       } catch (e) {
@@ -1450,11 +1682,18 @@
       const el = $("cardStatus");
       if (!el || snap !== x) return;
       el.dataset.kind = x.cardState?.kind || "";
-      el.textContent = x.cardState?.text || "";
+      el.textContent = ["failed", "partial"].includes(x.cardState?.kind) ? x.cardState.text : "";
+      const b = root.querySelector('[data-a="card"]');
+      if (b)
+        b.textContent = copying ? "复制中…" : x.cardState?.kind === "done" && Date.now() - x.cardState.at < 1500 ? "已复制" : "复制商品快照";
     }
     function markCard(x, kind, text) {
       if (snap !== x) return;
-      const state = { kind, text, dock: !!dock };
+      const state = { kind, text, dock: !!dock, at: Date.now() };
+      if (kind === "done")
+        setTimeout(() => {
+          if (snap === x && x.cardState === state) showCardState(x);
+        }, 1550);
       x.cardState = state;
       showCardState(x);
       if (dock) dock.mark(x.s.offer_id, state);
@@ -1483,7 +1722,7 @@
       if (x.card?.key === key) return x.card;
       const card = { key, step: "准备图片…" };
       x.card = card;
-      const data = { ...x.s, assets: { main: photos } };
+      const data = { ...x.s, planning: x.planning };
       card.promise = makeCard(
         data,
         () => snap === x && x.card === card,
@@ -1507,7 +1746,7 @@
         throw Error("当前浏览器不支持复制图片");
       clearTimeout(warmTimer);
       const seq = sequence;
-      const valid = () => seq === sequence && snap === x;
+      const valid = () => seq === sequence && snap === x && (!dock || sameProduct(location.href, x.s.source_url));
       copying = true;
       retry = null;
       status("");
@@ -1534,8 +1773,8 @@
         if (valid())
           markCard(
             x,
-            "done",
-            "已复制商品卡 · " + card.count + " 张" + (card.skipped ? " · 跳过 " + card.skipped + " 张" : "") + (card.reduced ? " · 已减图" : "") + " · Ctrl+V 粘贴"
+            card.warning ? "partial" : "done",
+            card.warning || "已复制"
           );
         if (card.skipped && x.card === prepared) x.card = null;
       } catch (e) {
@@ -1549,7 +1788,7 @@
         copying = false;
         prepared.progress = null;
         const button = root.querySelector('[data-a="card"]');
-        if (button) button.textContent = "复制商品卡";
+        if (button) button.textContent = "复制商品快照";
         updateSelection(active());
       }
     }
@@ -1962,6 +2201,7 @@ button.prefSwitch:disabled{opacity:1}
 @media(prefers-reduced-motion:reduce){.prefSwitch,.prefSwitch:after,#cardStatus:before{transition:none!important;animation:none!important}}\r
 .sheet>article{animation:none}
 .prefSwitch:focus-visible{outline:2px solid #4599ff;outline-offset:3px}\r
+#cardStatus[data-kind=partial]{color:#965008}.offer-actions [data-a=card]{font-size:13px;padding-inline:2px}\r
 `;
 
   // fusion/offer.js
@@ -2000,14 +2240,20 @@ button.prefSwitch:disabled{opacity:1}
             picks = void 0;
             mark(key, null);
           }
-          return s;
+          let planning;
+          try {
+            planning = readPlanning();
+          } catch {
+          }
+          return { snapshot: s, planning };
         })();
         cached = next;
         next.catch(() => {
           if (cached === next) cached = force ? previous : null;
         });
       }
-      return cached.then((snapshot) => ({
+      return cached.then(({ snapshot, planning }) => ({
+        planning,
         ok: true,
         snapshot,
         selected: picks,

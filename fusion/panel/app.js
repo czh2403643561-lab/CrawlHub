@@ -415,8 +415,8 @@ export function startPanel(root, dock) {
         "</footer>"
       );
     return `<footer class="offer-actions">${spread(row(count + link("all", "全选常规")) + link("options", "按商品建文件夹"))}
- ${row(B("card", copying ? "生成中…" : "复制商品卡", "outline", false, "标题、参考价和前 6 张轮播图，与勾选无关") + btn("direct", "快速取图") + B("zip", "Agent 素材包", "outline"))}
- <small id="cardStatus" role="status"></small><small id="destination"></small></footer>`;
+ ${row(B("card", copying ? "生成中…" : "复制商品快照", "outline", false, "复制商品快照") + btn("direct", "快速取图") + B("zip", "Agent 素材包", "outline"))}
+ <small id="cardStatus" role="status"></small></footer>`;
   }
   function updateSelection(x) {
     const action = (a) => root.querySelector('[data-a="' + a + '"]');
@@ -458,9 +458,6 @@ export function startPanel(root, dock) {
       showCardState(x);
       action("direct").disabled = copying || !!task || !n;
       action("zip").disabled = copying || !!task || !x.all.length;
-      $("destination").textContent =
-        "勾选仅影响存图 · Agent 包含全部图片、参数" +
-        (x.lists.video.length ? "和视频" : "");
     }
     action("options").disabled = copying || !!task || !(ali ? n : x.picks.size);
     if (action("archive")) action("archive").disabled = saving || !x.picks.size;
@@ -539,6 +536,7 @@ export function startPanel(root, dock) {
       snap = model(s, res.selected);
       snap.tabId = p.id;
       snap.cardState = res.cardState;
+      snap.planning = res.planning;
       if (s.platform === "1688") scheduleCard(snap);
       more = false;
     } catch (e) {
@@ -557,11 +555,24 @@ export function startPanel(root, dock) {
     const el = $("cardStatus");
     if (!el || snap !== x) return;
     el.dataset.kind = x.cardState?.kind || "";
-    el.textContent = x.cardState?.text || "";
+    el.textContent = ["failed", "partial"].includes(x.cardState?.kind)
+      ? x.cardState.text
+      : "";
+    const b = root.querySelector('[data-a="card"]');
+    if (b)
+      b.textContent = copying
+        ? "复制中…"
+        : x.cardState?.kind === "done" && Date.now() - x.cardState.at < 1500
+          ? "已复制"
+          : "复制商品快照";
   }
   function markCard(x, kind, text) {
     if (snap !== x) return;
-    const state = { kind, text, dock: !!dock };
+    const state = { kind, text, dock: !!dock, at: Date.now() };
+    if (kind === "done")
+      setTimeout(() => {
+        if (snap === x && x.cardState === state) showCardState(x);
+      }, 1550);
     x.cardState = state;
     showCardState(x);
     if (dock) dock.mark(x.s.offer_id, state);
@@ -589,7 +600,7 @@ export function startPanel(root, dock) {
     if (x.card?.key === key) return x.card;
     const card = { key, step: "准备图片…" };
     x.card = card;
-    const data = { ...x.s, assets: { main: photos } };
+    const data = { ...x.s, planning: x.planning };
     card.promise = makeCard(
       data,
       () => snap === x && x.card === card,
@@ -613,7 +624,10 @@ export function startPanel(root, dock) {
       throw Error("当前浏览器不支持复制图片");
     clearTimeout(warmTimer);
     const seq = sequence;
-    const valid = () => seq === sequence && snap === x;
+    const valid = () =>
+      seq === sequence &&
+      snap === x &&
+      (!dock || sameProduct(location.href, x.s.source_url));
     copying = true;
     retry = null;
     status("");
@@ -639,13 +653,8 @@ export function startPanel(root, dock) {
       if (valid())
         markCard(
           x,
-          "done",
-          "已复制商品卡 · " +
-            card.count +
-            " 张" +
-            (card.skipped ? " · 跳过 " + card.skipped + " 张" : "") +
-            (card.reduced ? " · 已减图" : "") +
-            " · Ctrl+V 粘贴",
+          card.warning ? "partial" : "done",
+          card.warning || "已复制",
         );
       if (card.skipped && x.card === prepared) x.card = null;
     } catch (e) {
@@ -659,7 +668,7 @@ export function startPanel(root, dock) {
       copying = false;
       prepared.progress = null;
       const button = root.querySelector('[data-a="card"]');
-      if (button) button.textContent = "复制商品卡";
+      if (button) button.textContent = "复制商品快照";
       updateSelection(active());
     }
   }

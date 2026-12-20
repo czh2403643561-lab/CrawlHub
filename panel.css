@@ -42,3 +42,4 @@ button.prefSwitch:disabled{opacity:1}
 @media(prefers-reduced-motion:reduce){.prefSwitch,.prefSwitch:after,#cardStatus:before{transition:none!important;animation:none!important}}
 .sheet>article{animation:none}
 .prefSwitch:focus-visible{outline:2px solid #4599ff;outline-offset:3px}
+#cardStatus[data-kind=partial]{color:#965008}.offer-actions [data-a=card]{font-size:13px;padding-inline:2px}
