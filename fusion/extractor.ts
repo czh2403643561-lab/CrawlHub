@@ -307,7 +307,8 @@ function collectGalleryVideos(root: Element | undefined): RawAsset[] {
     const posterUrl = canonicalizeUrl(video.poster);
     for (const raw of sources) {
       const url = canonicalizeUrl(raw);
-      if (!url || !isProductMediaUrl(url)) continue;
+      if (!url || (!isProductMediaUrl(url) && !/^https:\/\/cloud\.video\.taobao\.com\/play\//i.test(url))) continue;
+      if (!/\.(mp4|webm)(?:\?|$)/i.test(url) && !video.querySelector('source[type="video/mp4"]')) continue;
       result.push({ url, width: video.videoWidth, height: video.videoHeight, mime: inferMime(url, 'video/mp4'), element: video, region: 'video', evidence: ['gallery-video'], posterUrl });
     }
   }
@@ -676,6 +677,7 @@ export async function extractProductSnapshot(reveal = true): Promise<ProductSnap
   if (!galleryRoot) warnings.push('main-gallery-region-not-found');
   if (!detailAnchor && !detailRoot) warnings.push('detail-region-not-found');
   if (detail.length === 0) warnings.push('detail-images-not-found');
+  if (!video.length && galleryRoot?.querySelector('video')) warnings.push('检测到播放器，未取得可下载视频。请播放后重新识别。');
   if (!extractTitle()) warnings.push('product-title-not-found');
   return {
     platform: '1688',

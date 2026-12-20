@@ -18,7 +18,7 @@
         image.onload = image.onerror = null;
         resolve(result);
       };
-      const timer = setTimeout(() => finish(null), 8e3);
+      const timer = setTimeout(() => finish(null), 4500);
       image.crossOrigin = "anonymous";
       image.referrerPolicy = "no-referrer";
       image.onload = () => finish(image.naturalWidth && image.naturalHeight ? image : null);
@@ -26,7 +26,7 @@
       image.src = asset.resolved_url || asset.source_url;
     });
   }
-  async function compose(title, images) {
+  async function compose(title, images, price) {
     const columns = images.length > 4 ? 3 : Math.ceil(Math.sqrt(images.length));
     const rows = [];
     for (let i = 0; i < images.length; i += columns) {
@@ -49,7 +49,7 @@
         lines.push("");
       lines[lines.length - 1] += ch;
     }
-    let top = Math.ceil(size * (1 + lines.length * 1.4));
+    let top = Math.ceil(size * (1 + (lines.length + 1) * 1.4));
     const height = rows.reduce((h, r) => h + r.height, top);
     if (width * height > MAX_PIXELS || Math.max(width, height) > 12e3) return;
     canvas.width = width;
@@ -60,6 +60,13 @@
       ctx.font = font;
       ctx.fillStyle = "#15181c";
       lines.forEach((line, i) => ctx.fillText(line, size, size * 1.4 * (i + 1)));
+      ctx.fillStyle = "#1361c4";
+      ctx.fillText(
+        "参考价  " + price,
+        size,
+        size * 1.4 * (lines.length + 1),
+        width - size * 2
+      );
       for (const row2 of rows) {
         let left = Math.floor((width - row2.width) / 2);
         for (const image of row2.items) {
@@ -77,16 +84,29 @@
       canvas.width = canvas.height = 0;
     }
   }
-  async function makeCard(snapshot, isCurrent) {
+  async function makeCard(snapshot, isCurrent, progress = () => {
+  }) {
     const title = snapshot.title_cn?.trim();
     if (!title) throw Error("缺少商品标题，请重新识别");
     const first = snapshot.assets.main.slice(0, 6);
-    const images = (await Promise.all(first.map(loadPhoto))).filter(Boolean);
+    const price = snapshot.market_info?.current_price || snapshot.commercial?.price?.display || "未识别";
+    let done = 0;
+    progress("读取轮播图 0 / " + first.length);
+    const images = (await Promise.all(
+      first.map(async (asset) => {
+        const image = await loadPhoto(asset);
+        progress("读取轮播图 " + ++done + " / " + first.length);
+        return image;
+      })
+    )).filter(Boolean);
     if (!images.length)
       throw Error("轮播图读取失败，请检查网络或打开浏览器侧栏重试");
     const loaded = images.length;
     while (images.length && isCurrent()) {
-      const blob = await compose(title, images);
+      progress(
+        (images.length === loaded ? "正在拼图 · " : "调整大小 · ") + images.length + " 张"
+      );
+      const blob = await compose(title, images, price);
       if (!isCurrent()) break;
       if (blob && blob.size <= MAX_BYTES)
         return {
@@ -95,7 +115,8 @@
           skipped: first.length - loaded,
           reduced: loaded - images.length
         };
-      images.pop();
+      const target = blob?.size > MAX_BYTES ? Math.max(1, Math.floor(images.length * MAX_BYTES / blob.size)) : images.length - 1;
+      images.length = Math.min(target, images.length - 1);
     }
     throw Error(
       isCurrent() ? "原图过大，无法无损复制" : "商品已切换，已取消复制"
@@ -435,13 +456,22 @@
         lists,
         all,
         picks: new Set(
-          ids ?? ((fast ? auto : s.platform === "amazon_uk") ? all.filter((a) => !sus.includes(a) && a.type !== "video").map((a) => a.asset_id) : [])
+          ids ?? ((fast ? auto : s.platform === "amazon_uk") ? (fast ? main : all).filter((a) => !sus.includes(a) && a.type !== "video").map((a) => a.asset_id) : [])
         )
       };
     }
     function group(x, k) {
       const arr = x.lists[k];
       if (!arr.length) return "";
+      if (k === "video" && x.s.platform === "1688") {
+        return box(
+          spread(
+            "<b>商品视频 · 自动打包</b>" + arr.map(
+              (asset, i) => link("zoom:" + x.all.indexOf(asset), "预览" + (i + 1))
+            ).join("")
+          )
+        );
+      }
       const n = arr.filter((a) => x.picks.has(a.asset_id)).length;
       return `<section class="group" data-group="${k}">${spread(`<h3>${groups[k]}<span>${n} / ${arr.length}</span></h3>` + link("group:" + k, n === arr.length ? "清空" : "全选"))}<div class="tilegrid ${k === "sus" ? "sus" : ""}">${arr.map((a) => {
         let i = x.all.indexOf(a), on = x.picks.has(a.asset_id);
@@ -582,20 +612,58 @@
         )
       ).join("") + note("点击后在当前网页打开原操作面板，保留页面采样和导出设置。");
     }
+    function prefSwitch(key, on) {
+      return `<button type="button" role="switch" aria-label="${{ expand: "1688 详情页自动展开", auto: "默认勾选轮播图", hover: "TikTok 悬停搜图" }[key]}" aria-checked="${on}" class="prefSwitch" data-a="${key}"></button>`;
+    }
+    let feedbackTimer;
+    function saved(text) {
+      const label = $("saved");
+      if (!label) return;
+      label.textContent = text;
+      clearTimeout(feedbackTimer);
+      feedbackTimer = setTimeout(() => label.textContent = "", 1600);
+    }
+    function syncPrefs() {
+      for (const [key, on] of Object.entries({ expand, auto, hover }))
+        root.querySelector('.prefSwitch[data-a="' + key + '"]')?.setAttribute("aria-checked", String(on));
+    }
+    async function savePref(key) {
+      const button = root.querySelector('.prefSwitch[data-a="' + key + '"]');
+      const next = !{ expand, auto, hover }[key];
+      button.disabled = true;
+      button.setAttribute("aria-checked", String(next));
+      saved("保存中…");
+      try {
+        if (key === "hover") {
+          const response = await send(
+            "crawlHub:save-tiktok-image-search-setting",
+            { enabled: next }
+          );
+          if (response?.enabled !== next) throw Error("保存失败");
+          hover = next;
+        } else {
+          await chrome.storage.local.set({
+            [key === "auto" ? "hubPreselect" : "hubOfferAutoOpen"]: next
+          });
+          if (key === "auto") auto = next;
+          else expand = next;
+        }
+        saved("✓ 已保存");
+      } catch {
+        saved("未保存，请重试");
+      } finally {
+        button.disabled = false;
+        syncPrefs();
+      }
+    }
     function modal() {
       if (!sheet) return "";
       let x = active(), body = "", foot = "", t = "";
       if (sheet === "settings") {
-        t = "偏好与保存位置";
+        t = '偏好与保存位置 <small id="saved" role="status"></small>';
         body = box(
-          spread(
-            "1688 详情页自动展开" + B("expand", expand ? "开启" : "关闭", "secondary")
-          ) + "<small>关闭时显示右侧小图标，点击打开浏览器侧栏。开启时自动显示页内侧栏。</small>" + spread(
-            "1688 预选常规图片" + B("auto", auto ? "开启" : "关闭", "secondary")
-          ) + "<small>短边不足 280、宽高比超过 3 或高宽比超过 5、尺寸未知的详情图移到待确认。</small>" + (dock ? "" : spread(
-            "TikTok 悬停搜图" + B("hover", hover ? "开启" : "关闭", "secondary")
-          ))
-        ) + (dock ? "" : folder()) + note("散图和 ZIP 使用浏览器默认下载位置，数据导出目录在网页面板设置。");
+          spread("1688 详情页自动展开" + prefSwitch("expand", expand)) + "<small>关闭时显示右侧小图标，点击打开浏览器侧栏。开启时自动显示页内侧栏。</small>" + spread("1688 默认勾选轮播图" + prefSwitch("auto", auto)) + "<small>下次识别时生效。详情图需手动勾选，异常尺寸在待确认中。</small>" + (dock ? "" : spread("TikTok 悬停搜图" + prefSwitch("hover", hover)))
+        ) + (dock ? "" : '<div id="prefFolder">' + folder() + "</div>") + note("散图和 ZIP 使用浏览器默认下载位置，数据导出目录在网页面板设置。");
       } else if (sheet === "info") {
         t = "规格与详情";
         body = info(x.s);
@@ -604,7 +672,9 @@
         let n = x.all.filter(
           (a) => x.picks.has(a.asset_id) && a.type !== "video"
         ).length;
-        body = B("images", "直接下载 " + n + " 张图片 · 商品文件夹", "outline", !n) + (x.s.platform === "1688" ? "" : btn("zip", "ZIP 素材包 · 含商品资料和已选素材")) + note("视频仅包含在 ZIP。重名文件自动编号。");
+        body = B("images", "直接下载 " + n + " 张图片 · 商品文件夹", "outline", !n) + (x.s.platform === "1688" ? "" : btn("zip", "ZIP 素材包 · 含商品资料和已选素材")) + note(
+          x.s.platform === "1688" ? "仅保存已选图片，重名文件自动编号。" : "视频仅包含在 ZIP。重名文件自动编号。"
+        );
       }
       return `<div class="sheet"><article role="dialog"><header><h2>${t}</h2>${icon("close", "x", "关闭")}</header><div id="inner" class="scroll"><div class="stack">${body}</div></div>${foot ? "<footer>" + foot + "</footer>" : ""}</article></div>`;
     }
@@ -616,8 +686,8 @@
       if (x.s.platform !== "1688")
         return "<footer>" + row(count + link("all", "全选")) + btn("options", I("save") + "下载已选") + "</footer>";
       return `<footer class="offer-actions">${spread(row(count + link("all", "全选常规")) + link("options", "按商品建文件夹"))}
- ${row(B("card", copying ? "生成中…" : "复制商品卡", "outline", false, "复制标题与前 6 张轮播图，不受勾选影响") + btn("direct", "快速取图") + B("zip", "Agent 素材包", "outline"))}
- <small id="destination"></small></footer>`;
+ ${row(B("card", copying ? "生成中…" : "复制商品卡", "outline", false, "标题、参考价和前 6 张轮播图，与勾选无关") + btn("direct", "快速取图") + B("zip", "Agent 素材包", "outline"))}
+ <small id="cardStatus" role="status"></small><small id="destination"></small></footer>`;
     }
     function updateSelection(x) {
       const action2 = (a) => root.querySelector('[data-a="' + a + '"]');
@@ -645,10 +715,11 @@
         }
       }
       if (ali) {
-        action2("card").disabled = copying || !!task || loading || !x.lists.main.length;
+        action2("card").disabled = copying || !!task || loading || !cardPhotos(x).length;
+        showCardState(x);
         action2("direct").disabled = copying || !!task || !n;
-        action2("zip").disabled = copying || !!task || !x.picks.size;
-        $("destination").textContent = "快速取图存到下载根目录 · ZIP 含商品资料" + (videos ? "及所选视频" : "");
+        action2("zip").disabled = copying || !!task || !x.all.length;
+        $("destination").textContent = "勾选仅影响存图 · Agent 包含全部图片、参数" + (x.lists.video.length ? "和视频" : "");
       }
       action2("options").disabled = copying || !!task || !(ali ? n : x.picks.size);
       if (action2("archive")) action2("archive").disabled = saving || !x.picks.size;
@@ -681,7 +752,7 @@
     let sequence = 0, nativePort;
     async function read(manual = false) {
       const p = manual ? await current() : page;
-      if (manual && loading) return;
+      if (manual && (loading || copying)) return;
       if (!/^https:\/\/(detail\.1688\.com\/offer\/|mobile\.yangkeduo\.com\/goods\.html|www\.amazon\.co\.uk\/.*(?:dp|gp\/product)\/)/i.test(
         p.url
       ))
@@ -711,6 +782,8 @@
           throw Error("页面已更换，请重新识别");
         snap = model(s, res.selected);
         snap.tabId = p.id;
+        snap.cardState = res.cardState;
+        if (s.platform === "1688") scheduleCard(snap);
         more = false;
       } catch (e) {
         if (seq === sequence && !task) error(e);
@@ -721,20 +794,87 @@
         }
       }
     }
+    function cardPhotos(x) {
+      return x.lists.main.slice(0, 6);
+    }
+    function showCardState(x) {
+      const el = $("cardStatus");
+      if (!el || snap !== x) return;
+      el.dataset.kind = x.cardState?.kind || "";
+      el.textContent = x.cardState?.text || "";
+    }
+    function markCard(x, kind, text) {
+      if (snap !== x) return;
+      const state = { kind, text, dock: !!dock };
+      x.cardState = state;
+      showCardState(x);
+      if (dock) dock.mark(x.s.offer_id, state);
+      else
+        try {
+          nativePort?.postMessage({
+            type: "CARD_STATE",
+            id: x.s.offer_id,
+            state
+          });
+        } catch {
+        }
+    }
+    let warmTimer;
+    function scheduleCard(x) {
+      clearTimeout(warmTimer);
+      if (copying || !cardPhotos(x).length) return;
+      warmTimer = setTimeout(() => {
+        if (snap === x && tab === "product" && !copying && !loading && !task)
+          prepare(x);
+      }, 350);
+    }
+    function prepare(x) {
+      const photos = cardPhotos(x);
+      const key = photos.map((a) => a.asset_id).join(",");
+      if (x.card?.key === key) return x.card;
+      const card = { key, step: "准备图片…" };
+      x.card = card;
+      const data = { ...x.s, assets: { main: photos } };
+      card.promise = makeCard(
+        data,
+        () => snap === x && x.card === card,
+        (step) => {
+          card.step = step;
+          if (card.progress) card.progress(step);
+        }
+      ).then((result) => {
+        card.step = "正在写入剪贴板…";
+        if (card.progress) card.progress(card.step);
+        return result;
+      });
+      card.promise.catch(() => {
+        if (x.card === card) x.card = null;
+      });
+      return card;
+    }
     async function copyCard(x) {
-      if (copying || task || loading) return;
+      if (copying || task || loading || !cardPhotos(x).length) return;
       if (!navigator.clipboard?.write || !globalThis.ClipboardItem)
         throw Error("当前浏览器不支持复制图片");
+      clearTimeout(warmTimer);
       const seq = sequence;
       const valid = () => seq === sequence && snap === x;
       copying = true;
       retry = null;
+      status("");
+      const prepared = prepare(x);
+      prepared.progress = (text) => {
+        if (valid()) markCard(x, "busy", text);
+      };
+      prepared.progress(prepared.step);
       updateSelection(x);
-      root.querySelector('[data-a="card"]').textContent = "生成中…";
-      status("正在拼接标题和前 6 张轮播图…");
+      root.querySelector('[data-a="card"]').textContent = "复制中…";
       try {
-        const result = makeCard(x.s, valid);
-        const png = result.then((r) => r.blob);
+        const result = prepared.promise;
+        const png = result.then((r) => {
+          if (!valid()) throw Error("商品已切换");
+          return r.blob;
+        });
         png.catch(() => {
         });
         const item = new ClipboardItem({ "image/png": png });
@@ -743,16 +883,22 @@
           navigator.clipboard.write([item])
         ]);
         if (valid())
-          status(
-            "已复制商品卡 · " + card.count + " 张轮播图" + (card.skipped ? " · " + card.skipped + " 张加载失败" : "") + (card.reduced ? " · 已自动减图" : "") + " · Ctrl+V 粘贴"
+          markCard(
+            x,
+            "done",
+            "已复制商品卡 · " + card.count + " 张" + (card.skipped ? " · 跳过 " + card.skipped + " 张" : "") + (card.reduced ? " · 已减图" : "") + " · Ctrl+V 粘贴"
           );
+        if (card.skipped && x.card === prepared) x.card = null;
       } catch (e) {
         if (valid())
-          status(
-            e instanceof DOMException ? "复制失败，请保持侧栏聚焦并允许写入剪贴板后重试" : e.message
+          markCard(
+            x,
+            "failed",
+            e instanceof DOMException ? "复制失败，请返回面板重试" : e.message
           );
       } finally {
         copying = false;
+        prepared.progress = null;
         const button = root.querySelector('[data-a="card"]');
         if (button) button.textContent = "复制商品卡";
         updateSelection(active());
@@ -854,7 +1000,7 @@
     function zoom(i) {
       let x = active(), a = x.all[i];
       preview = i;
-      $("light").innerHTML = `<div class="viewer"><div class="spread">${i + 1} / ${x.all.length}　${Number(a.width) || "?"} × ${Number(a.height) || "?"}${icon("exit", "x", "关闭")}</div><div class="frame" data-a="scale">${a.type === "video" ? '<video controls src="' + esc(assetUrl(a)) + '"></video>' : photo(a)}</div>${spread(icon("prev", "left", "上一张") + btn("toggle", x.picks.has(a.asset_id) ? "取消勾选" : "勾选这张") + icon("next", "right", "下一张"))}</div>`;
+      $("light").innerHTML = `<div class="viewer"><div class="spread">${i + 1} / ${x.all.length}　${Number(a.width) || "?"} × ${Number(a.height) || "?"}${icon("exit", "x", "关闭")}</div><div class="frame" data-a="scale">${a.type === "video" ? '<video controls src="' + esc(assetUrl(a)) + '"></video>' : photo(a)}</div>${spread(icon("prev", "left", "上一张") + (a.type === "video" && x.s.platform === "1688" ? "自动加入 Agent 包" : btn("toggle", x.picks.has(a.asset_id) ? "取消勾选" : "勾选这张")) + icon("next", "right", "下一张"))}</div>`;
     }
     async function action(str) {
       let [a, v] = str.split(":"), x = active(), j = jobs.find((j2) => j2.asin === v);
@@ -881,11 +1027,19 @@
         case "settings":
         case "options":
           sheet = a;
-          if (!task) notice = "";
-          break;
+          if (!task) status("");
+          $("msg").insertAdjacentHTML("beforebegin", modal());
+          for (const el of root.querySelectorAll(
+            "#side > :not(.sheet):not(#msg)"
+          ))
+            el.inert = true;
+          return;
         case "close":
           sheet = "";
-          break;
+          root.querySelector("#side > .sheet")?.remove();
+          for (const el of root.querySelectorAll("#side > [inert]"))
+            el.inert = false;
+          return;
         case "sus":
           more = !more;
           $("sus").hidden = !more;
@@ -940,7 +1094,11 @@
         case "direct":
         case "images":
         case "zip":
-          return transfer(x, [...x.picks], a);
+          return transfer(
+            x,
+            a === "zip" && x.s.platform === "1688" ? x.all.map((item) => item.asset_id) : [...x.picks],
+            a
+          );
         case "stop":
           await send("STOP_TRANSFER", { task });
           return;
@@ -972,21 +1130,16 @@
         case "grant":
           await (a === "folder" ? chooseLibraryFolder() : requestLibraryPermission());
           library = await getLibraryStatus();
+          if ($("prefFolder")) {
+            $("prefFolder").innerHTML = folder();
+            saved("✓ 已保存");
+            return;
+          }
           break;
         case "expand":
-          expand = !expand;
-          await chrome.storage.local.set({ hubOfferAutoOpen: expand });
-          break;
         case "auto":
-          auto = !auto;
-          await chrome.storage.local.set({ hubPreselect: auto });
-          break;
         case "hover":
-          hover = !hover;
-          await send("crawlHub:save-tiktok-image-search-setting", {
-            enabled: hover
-          });
-          break;
+          return savePref(a);
       }
       render();
     }
@@ -1027,6 +1180,7 @@
       if (id !== revision || !p) return;
       const same = page.id === p.id && sameProduct(page.url, p.url);
       if (same && !first && !attached) return;
+      if (!p.url && p.status === "loading") return;
       if (isAli(p.url) && !dock) {
         if (!nativePort || !same || attached) {
           const old = nativePort;
@@ -1053,6 +1207,12 @@
         preview = null;
         $("light").innerHTML = "";
         return read();
+      }
+      if (snap?.s.platform === "1688") {
+        snap = null;
+        preview = null;
+        $("light").innerHTML = "";
+        if (sheet !== "settings") sheet = "";
       }
       ++sequence;
       loading = false;
@@ -1082,7 +1242,10 @@
         jobs = (await send("GET_AMAZON_CAPTURE_JOBS")).jobs;
         hover = (await send("crawlHub:read-tiktok-image-search-setting")).enabled;
         library = await getLibraryStatus();
-        if (tab !== "product" || sheet === "settings") render();
+        if (sheet === "settings") {
+          syncPrefs();
+          if ($("prefFolder")) $("prefFolder").innerHTML = folder();
+        } else if (tab !== "product") render();
         else if (jobs.length)
           root.querySelector('[data-a="tab:tasks"]').insertAdjacentHTML(
             "beforeend",
@@ -1094,9 +1257,15 @@
       if (area !== "local") return;
       if (c.hubOfferAutoOpen) expand = c.hubOfferAutoOpen.newValue === true;
       if (c.hubPreselect) auto = c.hubPreselect.newValue !== false;
+      const setting = c["crawlHub.tiktokImageSearch.enabled.v1"];
+      if (setting) hover = setting.newValue !== false;
+      if (sheet === "settings" && (setting || c.hubPreselect || c.hubOfferAutoOpen))
+        syncPrefs();
     });
     init().catch(error);
-    return () => sync(true).catch(error);
+    return () => {
+      if (!copying || page.url !== location.href) sync(true).catch(error);
+    };
   }
 
   // fusion/panel/main.js

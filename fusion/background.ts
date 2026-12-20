@@ -575,9 +575,13 @@ async function downloadImages(snapshot: ProductSnapshot, selectedIds: string[], 
 async function fetchAssetBytes(asset: AssetRecord,signal:AbortSignal): Promise<Uint8Array> {
   const normalized = canonicalizeUrl(asset.resolved_url || asset.source_url);
   if (!normalized) throw new Error('Invalid asset URL.');
-  const response = await fetch(normalized, { credentials: 'include',signal });
+  const video = asset.type === 'video';
+  const response = await fetch(normalized, { credentials: video ? 'omit' : 'include',signal });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  return new Uint8Array(await response.arrayBuffer());
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (video && (bytes.length < 12 || (String.fromCharCode(...bytes.subarray(4, 8)) !== 'ftyp' &&
+      bytes.slice(0,4).join(',') !== '26,69,223,163'))) throw new Error('未取得有效的 MP4 或 WebM 视频');
+  return bytes;
 }
 
 function createZipArchive(entries: ArchiveEntry[]): Uint8Array {

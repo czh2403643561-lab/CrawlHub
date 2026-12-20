@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "CrawlHub",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "商品素材、批量采集、页面分析及 1688 搜货",
   "permissions": [
     "activeTab",
