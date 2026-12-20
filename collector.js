@@ -601,15 +601,42 @@
     }
     return (hash2 >>> 0).toString(16);
   }
-  async function extractProductSnapshot() {
+  async function resolveMissingSizes(detail) {
+    const pending = detail.filter((a) => (!a.width || !a.height) && /^https:\/\/([\w-]+\.)*alicdn\.com\//i.test(a.resolved_url));
+    const deadline = Date.now() + 3500;
+    async function worker() {
+      while (pending.length && Date.now() < deadline) {
+        const asset = pending.shift();
+        await new Promise((done) => {
+          const image = new Image();
+          const finish = () => {
+            clearTimeout(timer);
+            image.onload = image.onerror = null;
+            if (image.naturalWidth && image.naturalHeight) {
+              asset.width = image.naturalWidth;
+              asset.height = image.naturalHeight;
+            }
+            done();
+          };
+          const timer = setTimeout(finish, deadline - Date.now());
+          image.onload = image.onerror = finish;
+          image.referrerPolicy = "no-referrer";
+          image.src = asset.resolved_url;
+        });
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(5, pending.length) }, worker));
+  }
+  async function extractProductSnapshot(reveal = true) {
     const galleryRoot = findGalleryRoot();
     const detailAnchor2 = findDetailAnchor();
     const detailRoot = findDetailRoot();
-    await revealDetailRegion(detailRoot ?? detailAnchor2);
+    if (reveal) await revealDetailRegion(detailRoot ?? detailAnchor2);
     const main = toAssetRecords(collectRegionImages(galleryRoot, "gallery"));
     const detailRootAssets = collectRegionImages(detailRoot, "detail");
     const detail = toAssetRecords(detailRootAssets.length > 0 ? detailRootAssets : collectDetailImagesAfterAnchor(detailAnchor2));
     const video = toAssetRecords(collectGalleryVideos(galleryRoot), "video");
+    if (!reveal) await resolveMissingSizes(detail);
     const capturedAt = (/* @__PURE__ */ new Date()).toISOString();
     const warnings = [];
     if (!galleryRoot) warnings.push("main-gallery-region-not-found");

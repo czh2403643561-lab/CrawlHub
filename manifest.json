@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "CrawlHub",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "商品素材、批量采集、页面分析及 1688 搜货",
   "permissions": [
     "activeTab",
@@ -50,12 +50,20 @@
     },
     {
       "matches": [
-        "https://detail.1688.com/offer/*.html",
         "https://mobile.yangkeduo.com/goods.html*",
         "https://www.amazon.co.uk/*"
       ],
       "js": [
         "collector.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://detail.1688.com/offer/*.html*"
+      ],
+      "js": [
+        "offer.js"
       ],
       "run_at": "document_idle"
     }

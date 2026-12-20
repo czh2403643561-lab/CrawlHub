@@ -49,6 +49,14 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  const offer = sender.frameId===0 && /^https:\/\/detail\.1688\.com\/offer\/\d+\.html(?:[?#]|$)/.test(sender.url||'');
+  const fromPanel=sender.url===chrome.runtime.getURL('panel.html');
+  if (offer && message?.type==='OPEN_OFFER_PANEL' && sender.tab?.windowId!==undefined) {
+    if(!chrome.sidePanel?.open){sendResponse({ok:false});return;}
+    // Preserve the user gesture. No async lookup before open().
+    chrome.sidePanel.open({windowId:sender.tab.windowId}).then(()=>sendResponse({ok:true}),()=>sendResponse({ok:false}));
+    return true;
+  }
   if (message?.type === 'CANCEL_CAPTURE') {
     void cancelCapture(message.asin).then(sendResponse);
     return true;
@@ -60,7 +68,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message?.type === 'GET_SNAPSHOT') {
-    void getSnapshot(message.tabId ?? sender.tab?.id).then(sendResponse);
+    void getSnapshot(message.tabId ?? sender.tab?.id,!!message.force).then(sendResponse);
     return true;
   }
 
@@ -104,40 +112,49 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
-  if(message?.type==='STOP_TRANSFER' && sender.url===chrome.runtime.getURL('panel.html')){
+  if(message?.type==='STOP_TRANSFER' && (fromPanel||offer)){
     transfers.get(message.task)?.abort();sendResponse({ok:true});return;
   }
   if (message?.type === 'DOWNLOAD_SELECTION') {
-    if (sender.url !== chrome.runtime.getURL('panel.html')) return;
+    if(!fromPanel && !offer)return;
+    if(offer){
+      const s=message.snapshot;
+      if (s?.platform!=='1688'||!/^\d+$/.test(s.offer_id)||new URL(sender.url!).pathname!=='/offer/'+s.offer_id+'.html') {
+        sendResponse({ok:false,error:'商品已切换，请刷新'});return;
+      }
+    }
     if(message.quick && (message.snapshot?.platform!=='1688'||!/^\d+$/.test(message.snapshot.offer_id))){sendResponse({ok:false,error:'商品编号无效'});return;}
     const mode: DownloadMode = message.download_mode === 'images' ? 'images' : 'zip';
     const key=String(message.task);
     const stop=new AbortController();
     transfers.set(key,stop);
-    void downloadSelection(message.snapshot as ProductSnapshot, message.selected_asset_ids as string[], mode, key, message.quick, stop.signal).then(sendResponse,e=>sendResponse({ok:false,error:String(e)})).finally(()=>transfers.delete(key));
+    if(offer&&sender.tab?.id!==undefined)transferTabs.set(key,sender.tab.id);
+    void downloadSelection(message.snapshot as ProductSnapshot, message.selected_asset_ids as string[], mode, key, message.quick, stop.signal).then(sendResponse,e=>sendResponse({ok:false,error:String(e)})).finally(()=>{transfers.delete(key);transferTabs.delete(key)});
     return true;
   }
 
   return undefined;
 });
 
-async function getSnapshot(tabId?: number): Promise<SnapshotResponse> {
+async function getSnapshot(tabId?: number,force=false): Promise<SnapshotResponse> {
   const targetTabId = tabId ?? await resolveTargetTabId();
   if (targetTabId === undefined) return { ok: false, error: 'No active supported product tab found.' };
   try {
-    return await requestSnapshotFromTab(targetTabId);
+    return await requestSnapshotFromTab(targetTabId,force);
   } catch {
     return { ok: false, error: 'Collector is not loaded. Refresh the supported product page and try again.' };
   }
 }
 
-async function requestSnapshotFromTab(tabId: number): Promise<SnapshotResponse> {
+async function requestSnapshotFromTab(tabId: number,force=false): Promise<SnapshotResponse> {
   try {
-    return await chrome.tabs.sendMessage(tabId, { type: 'REQUEST_SNAPSHOT' });
+    return await chrome.tabs.sendMessage(tabId, { type: 'REQUEST_SNAPSHOT',force });
   } catch {
     try {
-      await chrome.scripting.executeScript({ target: { tabId }, files: ['collector.js'] });
-      return await chrome.tabs.sendMessage(tabId, { type: 'REQUEST_SNAPSHOT' });
+      const tab=await chrome.tabs.get(tabId);
+      const file=tab.url?.startsWith('https://detail.1688.com/offer/')?'offer.js':'collector.js';
+      await chrome.scripting.executeScript({ target: { tabId }, files: [file] });
+      return await chrome.tabs.sendMessage(tabId, { type: 'REQUEST_SNAPSHOT',force });
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       return { ok: false, error: `Collector injection failed: ${reason}` };
@@ -428,6 +445,13 @@ async function rememberActiveTab(tabId: number, windowId: number): Promise<void>
   }
 }
 
+const transferTabs=new Map<string,number>();
+function reportProgress(task:string,progress:DownloadProgress){
+  const tabId=transferTabs.get(task);
+  const update={...progress,task};
+  const sent=tabId===undefined?chrome.runtime.sendMessage(update):chrome.tabs.sendMessage(tabId,update);
+  void sent.catch(()=>undefined);
+}
 const transfers=new Map<string,AbortController>();
 async function downloadSelection(snapshot: ProductSnapshot, selectedIds: string[], mode: DownloadMode, task:string, quick:boolean, signal:AbortSignal): Promise<{ ok: boolean; folder?: string; error?: string }> {
   if (mode === 'images') return downloadImages(snapshot, selectedIds, task, quick, signal);
@@ -459,7 +483,7 @@ async function downloadZip(snapshot: ProductSnapshot, selectedIds: string[], tas
   ];
   const notify = (progress: DownloadProgress) => {
     if (task) {
-      void chrome.runtime.sendMessage({ ...progress, task }).catch(() => undefined);
+      reportProgress(task, progress);
     }
   };
   notify({ type: 'DOWNLOAD_PROGRESS', completed: 0, total: tasks.length, status: 'running', mode: 'zip', folder: zipPath });
@@ -519,7 +543,7 @@ async function downloadImages(snapshot: ProductSnapshot, selectedIds: string[], 
   const now=new Date();
   const stamp=new Date(+now-now.getTimezoneOffset()*60000).toISOString().replace(/\D/g,'').slice(0,17);
   const notify = (progress: DownloadProgress) => {
-    if (task) void chrome.runtime.sendMessage({ ...progress, task }).catch(() => undefined);
+    if (task) reportProgress(task, progress);
   };
   notify({ type: 'DOWNLOAD_PROGRESS', completed: 0, total: selected.length, status: 'running', mode: 'images', folder });
 

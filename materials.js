@@ -123,6 +123,16 @@
     void handleCaptureTabRemoved(tabId);
   });
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    const offer = sender.frameId === 0 && /^https:\/\/detail\.1688\.com\/offer\/\d+\.html(?:[?#]|$)/.test(sender.url || "");
+    const fromPanel = sender.url === chrome.runtime.getURL("panel.html");
+    if (offer && message?.type === "OPEN_OFFER_PANEL" && sender.tab?.windowId !== void 0) {
+      if (!chrome.sidePanel?.open) {
+        sendResponse({ ok: false });
+        return;
+      }
+      chrome.sidePanel.open({ windowId: sender.tab.windowId }).then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
+      return true;
+    }
     if (message?.type === "CANCEL_CAPTURE") {
       void cancelCapture(message.asin).then(sendResponse);
       return true;
@@ -133,7 +143,7 @@
       return true;
     }
     if (message?.type === "GET_SNAPSHOT") {
-      void getSnapshot(message.tabId ?? sender.tab?.id).then(sendResponse);
+      void getSnapshot(message.tabId ?? sender.tab?.id, !!message.force).then(sendResponse);
       return true;
     }
     if (message?.type === "GET_PAGE_MODE") {
@@ -168,13 +178,20 @@
       void updateCaptureSave(String(message.asin), String(message.state), typeof message.path === "string" ? message.path : void 0).then(sendResponse);
       return true;
     }
-    if (message?.type === "STOP_TRANSFER" && sender.url === chrome.runtime.getURL("panel.html")) {
+    if (message?.type === "STOP_TRANSFER" && (fromPanel || offer)) {
       transfers.get(message.task)?.abort();
       sendResponse({ ok: true });
       return;
     }
     if (message?.type === "DOWNLOAD_SELECTION") {
-      if (sender.url !== chrome.runtime.getURL("panel.html")) return;
+      if (!fromPanel && !offer) return;
+      if (offer) {
+        const s = message.snapshot;
+        if (s?.platform !== "1688" || !/^\d+$/.test(s.offer_id) || new URL(sender.url).pathname !== "/offer/" + s.offer_id + ".html") {
+          sendResponse({ ok: false, error: "商品已切换，请刷新" });
+          return;
+        }
+      }
       if (message.quick && (message.snapshot?.platform !== "1688" || !/^\d+$/.test(message.snapshot.offer_id))) {
         sendResponse({ ok: false, error: "商品编号无效" });
         return;
@@ -183,27 +200,33 @@
       const key = String(message.task);
       const stop = new AbortController();
       transfers.set(key, stop);
-      void downloadSelection(message.snapshot, message.selected_asset_ids, mode, key, message.quick, stop.signal).then(sendResponse, (e) => sendResponse({ ok: false, error: String(e) })).finally(() => transfers.delete(key));
+      if (offer && sender.tab?.id !== void 0) transferTabs.set(key, sender.tab.id);
+      void downloadSelection(message.snapshot, message.selected_asset_ids, mode, key, message.quick, stop.signal).then(sendResponse, (e) => sendResponse({ ok: false, error: String(e) })).finally(() => {
+        transfers.delete(key);
+        transferTabs.delete(key);
+      });
       return true;
     }
     return void 0;
   });
-  async function getSnapshot(tabId) {
+  async function getSnapshot(tabId, force = false) {
     const targetTabId = tabId ?? await resolveTargetTabId();
     if (targetTabId === void 0) return { ok: false, error: "No active supported product tab found." };
     try {
-      return await requestSnapshotFromTab(targetTabId);
+      return await requestSnapshotFromTab(targetTabId, force);
     } catch {
       return { ok: false, error: "Collector is not loaded. Refresh the supported product page and try again." };
     }
   }
-  async function requestSnapshotFromTab(tabId) {
+  async function requestSnapshotFromTab(tabId, force = false) {
     try {
-      return await chrome.tabs.sendMessage(tabId, { type: "REQUEST_SNAPSHOT" });
+      return await chrome.tabs.sendMessage(tabId, { type: "REQUEST_SNAPSHOT", force });
     } catch {
       try {
-        await chrome.scripting.executeScript({ target: { tabId }, files: ["collector.js"] });
-        return await chrome.tabs.sendMessage(tabId, { type: "REQUEST_SNAPSHOT" });
+        const tab = await chrome.tabs.get(tabId);
+        const file = tab.url?.startsWith("https://detail.1688.com/offer/") ? "offer.js" : "collector.js";
+        await chrome.scripting.executeScript({ target: { tabId }, files: [file] });
+        return await chrome.tabs.sendMessage(tabId, { type: "REQUEST_SNAPSHOT", force });
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);
         return { ok: false, error: `Collector injection failed: ${reason}` };
@@ -465,6 +488,13 @@
     } catch {
     }
   }
+  var transferTabs = /* @__PURE__ */ new Map();
+  function reportProgress(task, progress) {
+    const tabId = transferTabs.get(task);
+    const update = { ...progress, task };
+    const sent = tabId === void 0 ? chrome.runtime.sendMessage(update) : chrome.tabs.sendMessage(tabId, update);
+    void sent.catch(() => void 0);
+  }
   var transfers = /* @__PURE__ */ new Map();
   async function downloadSelection(snapshot, selectedIds, mode, task, quick, signal) {
     if (mode === "images") return downloadImages(snapshot, selectedIds, task, quick, signal);
@@ -493,7 +523,7 @@
     ];
     const notify = (progress) => {
       if (task) {
-        void chrome.runtime.sendMessage({ ...progress, task }).catch(() => void 0);
+        reportProgress(task, progress);
       }
     };
     notify({ type: "DOWNLOAD_PROGRESS", completed: 0, total: tasks.length, status: "running", mode: "zip", folder: zipPath });
@@ -547,7 +577,7 @@
     const now = /* @__PURE__ */ new Date();
     const stamp = new Date(+now - now.getTimezoneOffset() * 6e4).toISOString().replace(/\D/g, "").slice(0, 17);
     const notify = (progress) => {
-      if (task) void chrome.runtime.sendMessage({ ...progress, task }).catch(() => void 0);
+      if (task) reportProgress(task, progress);
     };
     notify({ type: "DOWNLOAD_PROGRESS", completed: 0, total: selected.length, status: "running", mode: "images", folder });
     let completed = 0;

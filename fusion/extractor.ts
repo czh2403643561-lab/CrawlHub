@@ -632,15 +632,45 @@ function hashString(value: string): string {
   return (hash >>> 0).toString(16);
 }
 
-export async function extractProductSnapshot(): Promise<ProductSnapshot> {
+// Lazy detail images often have no height until scrolled into view. Resolve only
+// the missing dimensions, without moving the reader or mutating a saved snapshot.
+async function resolveMissingSizes(detail: AssetRecord[]): Promise<void> {
+  const pending = detail.filter(a => (!a.width || !a.height) && /^https:\/\/([\w-]+\.)*alicdn\.com\//i.test(a.resolved_url));
+  const deadline = Date.now() + 3500;
+  async function worker() {
+    while (pending.length && Date.now() < deadline) {
+      const asset = pending.shift()!;
+      await new Promise<void>(done => {
+        const image = new Image();
+        const finish = () => {
+          clearTimeout(timer);
+          image.onload = image.onerror = null;
+          if (image.naturalWidth && image.naturalHeight) {
+            asset.width = image.naturalWidth;
+            asset.height = image.naturalHeight;
+          }
+          done();
+        };
+        const timer = setTimeout(finish, deadline - Date.now());
+        image.onload = image.onerror = finish;
+        image.referrerPolicy = 'no-referrer';
+        image.src = asset.resolved_url;
+      });
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(5, pending.length) }, worker));
+}
+
+export async function extractProductSnapshot(reveal = true): Promise<ProductSnapshot> {
   const galleryRoot = findGalleryRoot();
   const detailAnchor = findDetailAnchor();
   const detailRoot = findDetailRoot();
-  await revealDetailRegion(detailRoot ?? detailAnchor);
+  if (reveal) await revealDetailRegion(detailRoot ?? detailAnchor);
   const main = toAssetRecords(collectRegionImages(galleryRoot, 'gallery'));
   const detailRootAssets = collectRegionImages(detailRoot, 'detail');
   const detail = toAssetRecords(detailRootAssets.length > 0 ? detailRootAssets : collectDetailImagesAfterAnchor(detailAnchor));
   const video = toAssetRecords(collectGalleryVideos(galleryRoot), 'video');
+  if (!reveal) await resolveMissingSizes(detail);
   const capturedAt = new Date().toISOString();
   const warnings: string[] = [];
   if (!galleryRoot) warnings.push('main-gallery-region-not-found');
