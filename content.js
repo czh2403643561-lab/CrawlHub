@@ -64,7 +64,7 @@ async function handleDirectBindingStorageRequest(request) {
 
 const storageBridgeHandler = async (event) => {
   const request = event.detail;
-  if (!request?.request_id || !request?.type) return;
+  if (!request?.request_id || !String(request.type).startsWith("crawlHub:")) return;
   try {
     if (!globalThis.chrome?.runtime?.id) throw new Error("Extension context invalidated.");
     const response = directBindingStorageTypes.has(request.type)

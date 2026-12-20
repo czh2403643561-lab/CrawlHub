@@ -3,7 +3,7 @@ const BINDING_CACHES_STORAGE_KEY = "crawlHub.bindingCaches.v1";
 const BINDING_DEBUG_MODES_STORAGE_KEY = "crawlHub.bindingDebugModes.v1";
 const TIKTOK_IMAGE_SEARCH_ENABLED_STORAGE_KEY = "crawlHub.tiktokImageSearch.enabled.v1";
 
-importScripts("sourcing-1688.js");
+importScripts("sourcing-1688.js", "materials.js");
 
 async function readProjects() {
   const stored = await chrome.storage.local.get(PROJECTS_STORAGE_KEY);

@@ -1,33 +1,88 @@
 {
   "manifest_version": 3,
-  "name": "CrawlHub - AI 页面结构分析助手",
-  "version": "0.2.2",
-  "description": "在本地分析当前网页结构，生成可交给 AI 的页面取证报告。",
-  "permissions": ["activeTab", "scripting", "downloads", "storage", "cookies"],
-  "host_permissions": ["https://*.tiktokcdn.com/*", "https://*.tiktokcdn-eu.com/*", "https://*.ibytedtos.com/*", "https://*.1688.com/*", "https://*.alicdn.com/*"],
+  "name": "CrawlHub",
+  "version": "0.3.0",
+  "description": "商品素材、批量采集、页面分析及 1688 搜货",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "downloads",
+    "storage",
+    "cookies",
+    "sidePanel"
+  ],
+  "host_permissions": [
+    "https://*.tiktokcdn.com/*",
+    "https://*.tiktokcdn-eu.com/*",
+    "https://*.ibytedtos.com/*",
+    "https://*.1688.com/*",
+    "https://*.alicdn.com/*",
+    "https://detail.1688.com/*",
+    "https://mobile.yangkeduo.com/*",
+    "https://pddpic.com/*",
+    "https://*.pddpic.com/*",
+    "https://www.amazon.co.uk/*",
+    "https://m.media-amazon.com/*",
+    "https://images-eu.ssl-images-amazon.com/*"
+  ],
   "background": {
     "service_worker": "service-worker.js"
   },
   "content_scripts": [
     {
-      "matches": ["http://*/*", "https://*/*"],
-      "js": ["content.js"],
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "content.js"
+      ],
       "run_at": "document_start"
     },
     {
-      "matches": ["https://shop.tiktok.com/view/product/*"],
-      "js": ["tiktok-image-search.js"],
+      "matches": [
+        "https://shop.tiktok.com/view/product/*"
+      ],
+      "js": [
+        "tiktok-image-search.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://detail.1688.com/offer/*.html",
+        "https://mobile.yangkeduo.com/goods.html*",
+        "https://www.amazon.co.uk/*"
+      ],
+      "js": [
+        "collector.js"
+      ],
       "run_at": "document_idle"
     }
   ],
   "web_accessible_resources": [
     {
-      "resources": ["diagnostics.js", "analyzer.js"],
-      "matches": ["http://*/*", "https://*/*"]
+      "resources": [
+        "diagnostics.js",
+        "analyzer.js"
+      ],
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ]
     }
   ],
   "action": {
-    "default_title": "分析当前页面",
-    "default_popup": "popup.html"
+    "default_title": "打开 CrawlHub"
+  },
+  "minimum_chrome_version": "116",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "side_panel": {
+    "default_path": "panel.html"
   }
 }
