@@ -7,6 +7,101 @@
     return Math.min(w, h) < 280 ? "短边过小" : "";
   }
 
+  // fusion/panel/card.js
+  var MAX_BYTES = 18e6;
+  var MAX_PIXELS = 26e6;
+  function loadPhoto(asset) {
+    return new Promise((resolve) => {
+      const image = new Image();
+      const finish = (result) => {
+        clearTimeout(timer);
+        image.onload = image.onerror = null;
+        resolve(result);
+      };
+      const timer = setTimeout(() => finish(null), 8e3);
+      image.crossOrigin = "anonymous";
+      image.referrerPolicy = "no-referrer";
+      image.onload = () => finish(image.naturalWidth && image.naturalHeight ? image : null);
+      image.onerror = () => finish(null);
+      image.src = asset.resolved_url || asset.source_url;
+    });
+  }
+  async function compose(title, images) {
+    const columns = images.length > 4 ? 3 : Math.ceil(Math.sqrt(images.length));
+    const rows = [];
+    for (let i = 0; i < images.length; i += columns) {
+      const items = images.slice(i, i + columns);
+      rows.push({
+        items,
+        width: items.reduce((w, a) => w + a.naturalWidth, 0),
+        height: Math.max(...items.map((a) => a.naturalHeight))
+      });
+    }
+    const width = Math.max(720, ...rows.map((r) => r.width));
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d");
+    const size = Math.round(Math.min(108, Math.max(32, width / 40)));
+    const font = `bold ${size}px "Microsoft YaHei",sans-serif`;
+    ctx.font = font;
+    const lines = [""];
+    for (const ch of title) {
+      if (ctx.measureText(lines.at(-1) + ch).width > width - size * 2)
+        lines.push("");
+      lines[lines.length - 1] += ch;
+    }
+    let top = Math.ceil(size * (1 + lines.length * 1.4));
+    const height = rows.reduce((h, r) => h + r.height, top);
+    if (width * height > MAX_PIXELS || Math.max(width, height) > 12e3) return;
+    canvas.width = width;
+    canvas.height = height;
+    try {
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, width, height);
+      ctx.font = font;
+      ctx.fillStyle = "#15181c";
+      lines.forEach((line, i) => ctx.fillText(line, size, size * 1.4 * (i + 1)));
+      for (const row2 of rows) {
+        let left = Math.floor((width - row2.width) / 2);
+        for (const image of row2.items) {
+          ctx.drawImage(
+            image,
+            left,
+            top + Math.floor((row2.height - image.naturalHeight) / 2)
+          );
+          left += image.naturalWidth;
+        }
+        top += row2.height;
+      }
+      return await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    } finally {
+      canvas.width = canvas.height = 0;
+    }
+  }
+  async function makeCard(snapshot, isCurrent) {
+    const title = snapshot.title_cn?.trim();
+    if (!title) throw Error("缺少商品标题，请重新识别");
+    const first = snapshot.assets.main.slice(0, 6);
+    const images = (await Promise.all(first.map(loadPhoto))).filter(Boolean);
+    if (!images.length)
+      throw Error("轮播图读取失败，请检查网络或打开浏览器侧栏重试");
+    const loaded = images.length;
+    while (images.length && isCurrent()) {
+      const blob = await compose(title, images);
+      if (!isCurrent()) break;
+      if (blob && blob.size <= MAX_BYTES)
+        return {
+          blob,
+          count: images.length,
+          skipped: first.length - loaded,
+          reduced: loaded - images.length
+        };
+      images.pop();
+    }
+    throw Error(
+      isCurrent() ? "原图过大，无法无损复制" : "商品已切换，已取消复制"
+    );
+  }
+
   // fusion/shared/filename.ts
   function sanitizeFilename(value, fallback = "untitled") {
     const normalized = value.replace(/[<>:"/\\|?*\x00-\x1F]/g, " ").replace(/[. ]+$/g, "").replace(/\s+/g, " ").trim().slice(0, 100);
@@ -314,7 +409,7 @@
     const $ = (id) => root.getElementById(id);
     const current = async () => dock ? { url: location.href } : (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
     const isAli = (u) => /^https:\/\/detail\.1688\.com\/offer\/\d+\.html/.test(u);
-    let page = {}, tab = "product", sheet = "", snap, expand = false, job, jobs = [], loading = false, auto = true, hover = true, more = false, notice = "", task = "", retry, preview, revision = 0, saving = false, library;
+    let page = {}, tab = "product", sheet = "", snap, expand = false, job, jobs = [], loading = false, auto = true, hover = true, more = false, notice = "", task = "", copying = false, retry, preview, revision = 0, saving = false, library;
     const groups = {
       main: "轮播图",
       detail: "详情图",
@@ -521,7 +616,7 @@
       if (x.s.platform !== "1688")
         return "<footer>" + row(count + link("all", "全选")) + btn("options", I("save") + "下载已选") + "</footer>";
       return `<footer class="offer-actions">${spread(row(count + link("all", "全选常规")) + link("options", "按商品建文件夹"))}
- ${row(btn("direct", I("fast") + "快速取图") + B("zip", I("folder") + "Agent 素材包", "outline"))}
+ ${row(B("card", copying ? "生成中…" : "复制商品卡", "outline", false, "复制标题与前 6 张轮播图，不受勾选影响") + btn("direct", "快速取图") + B("zip", "Agent 素材包", "outline"))}
  <small id="destination"></small></footer>`;
     }
     function updateSelection(x) {
@@ -550,11 +645,12 @@
         }
       }
       if (ali) {
-        action2("direct").disabled = !!task || !n;
-        action2("zip").disabled = !!task || !x.picks.size;
+        action2("card").disabled = copying || !!task || loading || !x.lists.main.length;
+        action2("direct").disabled = copying || !!task || !n;
+        action2("zip").disabled = copying || !!task || !x.picks.size;
         $("destination").textContent = "快速取图存到下载根目录 · ZIP 含商品资料" + (videos ? "及所选视频" : "");
       }
-      action2("options").disabled = !!task || !(ali ? n : x.picks.size);
+      action2("options").disabled = copying || !!task || !(ali ? n : x.picks.size);
       if (action2("archive")) action2("archive").disabled = saving || !x.picks.size;
     }
     function render(reset = false) {
@@ -623,6 +719,43 @@
           loading = false;
           render(true);
         }
+      }
+    }
+    async function copyCard(x) {
+      if (copying || task || loading) return;
+      if (!navigator.clipboard?.write || !globalThis.ClipboardItem)
+        throw Error("当前浏览器不支持复制图片");
+      const seq = sequence;
+      const valid = () => seq === sequence && snap === x;
+      copying = true;
+      retry = null;
+      updateSelection(x);
+      root.querySelector('[data-a="card"]').textContent = "生成中…";
+      status("正在拼接标题和前 6 张轮播图…");
+      try {
+        const result = makeCard(x.s, valid);
+        const png = result.then((r) => r.blob);
+        png.catch(() => {
+        });
+        const item = new ClipboardItem({ "image/png": png });
+        const [card] = await Promise.all([
+          result,
+          navigator.clipboard.write([item])
+        ]);
+        if (valid())
+          status(
+            "已复制商品卡 · " + card.count + " 张轮播图" + (card.skipped ? " · " + card.skipped + " 张加载失败" : "") + (card.reduced ? " · 已自动减图" : "") + " · Ctrl+V 粘贴"
+          );
+      } catch (e) {
+        if (valid())
+          status(
+            e instanceof DOMException ? "复制失败，请保持侧栏聚焦并允许写入剪贴板后重试" : e.message
+          );
+      } finally {
+        copying = false;
+        const button = root.querySelector('[data-a="card"]');
+        if (button) button.textContent = "复制商品卡";
+        updateSelection(active());
       }
     }
     async function transfer(x, ids, mode) {
@@ -802,6 +935,8 @@
           preview = null;
           $("light").innerHTML = "";
           return;
+        case "card":
+          return copyCard(x);
         case "direct":
         case "images":
         case "zip":

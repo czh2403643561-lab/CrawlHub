@@ -1,4 +1,5 @@
 import { reviewReason } from "../filter";
+import { makeCard } from "./card";
 import * as lib from "./library";
 const esc = (s) =>
   String(s ?? "")
@@ -28,6 +29,7 @@ export function startPanel(root, dock) {
     more = false,
     notice = "",
     task = "",
+    copying = false,
     retry,
     preview,
     revision = 0,
@@ -360,7 +362,7 @@ export function startPanel(root, dock) {
         "</footer>"
       );
     return `<footer class="offer-actions">${spread(row(count + link("all", "全选常规")) + link("options", "按商品建文件夹"))}
- ${row(btn("direct", I("fast") + "快速取图") + B("zip", I("folder") + "Agent 素材包", "outline"))}
+ ${row(B("card", copying ? "生成中…" : "复制商品卡", "outline", false, "复制标题与前 6 张轮播图，不受勾选影响") + btn("direct", "快速取图") + B("zip", "Agent 素材包", "outline"))}
  <small id="destination"></small></footer>`;
   }
   function updateSelection(x) {
@@ -398,13 +400,15 @@ export function startPanel(root, dock) {
       }
     }
     if (ali) {
-      action("direct").disabled = !!task || !n;
-      action("zip").disabled = !!task || !x.picks.size;
+      action("card").disabled =
+        copying || !!task || loading || !x.lists.main.length;
+      action("direct").disabled = copying || !!task || !n;
+      action("zip").disabled = copying || !!task || !x.picks.size;
       $("destination").textContent =
         "快速取图存到下载根目录 · ZIP 含商品资料" +
         (videos ? "及所选视频" : "");
     }
-    action("options").disabled = !!task || !(ali ? n : x.picks.size);
+    action("options").disabled = copying || !!task || !(ali ? n : x.picks.size);
     if (action("archive")) action("archive").disabled = saving || !x.picks.size;
   }
   function render(reset = false) {
@@ -488,6 +492,51 @@ export function startPanel(root, dock) {
         loading = false;
         render(true);
       }
+    }
+  }
+  async function copyCard(x) {
+    if (copying || task || loading) return;
+    if (!navigator.clipboard?.write || !globalThis.ClipboardItem)
+      throw Error("当前浏览器不支持复制图片");
+    const seq = sequence;
+    const valid = () => seq === sequence && snap === x;
+    copying = true;
+    retry = null;
+    updateSelection(x);
+    root.querySelector('[data-a="card"]').textContent = "生成中…";
+    status("正在拼接标题和前 6 张轮播图…");
+    try {
+      // Initiate the write during the click, before decoding loses user activation.
+      const result = makeCard(x.s, valid);
+      const png = result.then((r) => r.blob);
+      // The browser can reject clipboard access before consuming the blob.
+      png.catch(() => {});
+      const item = new ClipboardItem({ "image/png": png });
+      const [card] = await Promise.all([
+        result,
+        navigator.clipboard.write([item]),
+      ]);
+      if (valid())
+        status(
+          "已复制商品卡 · " +
+            card.count +
+            " 张轮播图" +
+            (card.skipped ? " · " + card.skipped + " 张加载失败" : "") +
+            (card.reduced ? " · 已自动减图" : "") +
+            " · Ctrl+V 粘贴",
+        );
+    } catch (e) {
+      if (valid())
+        status(
+          e instanceof DOMException
+            ? "复制失败，请保持侧栏聚焦并允许写入剪贴板后重试"
+            : e.message,
+        );
+    } finally {
+      copying = false;
+      const button = root.querySelector('[data-a="card"]');
+      if (button) button.textContent = "复制商品卡";
+      updateSelection(active());
     }
   }
   async function transfer(x, ids, mode) {
@@ -687,6 +736,8 @@ export function startPanel(root, dock) {
         preview = null;
         $("light").innerHTML = "";
         return;
+      case "card":
+        return copyCard(x);
       case "direct":
       case "images":
       case "zip":
