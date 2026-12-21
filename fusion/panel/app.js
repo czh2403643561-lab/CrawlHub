@@ -720,7 +720,7 @@ export function startPanel(root, dock) {
       if (r?.failures?.length && active() === x)
         retry = () => transfer(x, r.failures, mode);
       notice = r?.ok
-        ? "已保存至下载目录 / " + (r.folder || x.s.offer_id + "_*")
+        ? (r.clipboardWarning || (mode === "zip" ? "ZIP 已保存并复制文件" : "已保存至下载目录 / " + (r.folder || x.s.offer_id + "_*")))
         : x.s.offer_id + " · " + (r?.error || "下载中断");
     } finally {
       task = "";

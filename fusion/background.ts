@@ -458,7 +458,7 @@ async function downloadSelection(snapshot: ProductSnapshot, selectedIds: string[
   return downloadZip(snapshot, selectedIds, task, signal);
 }
 
-async function downloadZip(snapshot: ProductSnapshot, selectedIds: string[], task:string, signal:AbortSignal): Promise<{ ok: boolean; folder?: string; error?: string }> {
+async function downloadZip(snapshot: ProductSnapshot, selectedIds: string[], task:string, signal:AbortSignal): Promise<{ ok: boolean; folder?: string; error?: string; clipboardWarning?: string }> {
   const productPath = productFolder(snapshot);
   const rootName = productPath.split('/').at(-1) ?? `${snapshot.offer_id}_product`;
   const zipPath = `${productPath}.zip`;
@@ -509,12 +509,23 @@ async function downloadZip(snapshot: ProductSnapshot, selectedIds: string[], tas
   archiveFiles.push({ path: `${rootName}/manifest.json`, bytes: new TextEncoder().encode(JSON.stringify(manifest, null, 2)) });
 
   let archiveError: string | undefined;
+  let clipboardWarning: string | undefined;
   try {
     signal.throwIfAborted();
     const archiveUrl = bytesToDataUrl(createZipArchive(archiveFiles), 'application/zip');
     const downloadId = await chrome.downloads.download({ url: archiveUrl, filename: zipPath, conflictAction: 'uniquify', saveAs: false });
     const downloadResult = await waitForDownload(downloadId,signal);
     if (!downloadResult.ok) archiveError = downloadResult.error ?? 'ZIP download failed.';
+    else {
+      try {
+        const [file] = await chrome.downloads.search({id:downloadId});
+        if (!file?.filename || !file.exists) throw Error();
+        const reply = await chrome.runtime.sendNativeMessage('com.crawlhub.clipboard', {path:file.filename});
+        if (!reply?.ok) throw Error();
+      } catch {
+        clipboardWarning = 'ZIP 已保存，文件未复制，请安装本机剪贴板组件或在资源管理器复制';
+      }
+    }
   } catch (error) {
     archiveError = error instanceof Error ? error.message : 'ZIP creation failed.';
   }
@@ -531,7 +542,7 @@ async function downloadZip(snapshot: ProductSnapshot, selectedIds: string[], tas
     error,
   };
   notify(result);
-  return { ok: !archiveError && failed.length === 0, folder: zipPath, error };
+  return { ok: !archiveError && failed.length === 0, folder: zipPath, error, clipboardWarning };
 }
 
 async function downloadImages(snapshot: ProductSnapshot, selectedIds: string[], task:string, quick:boolean, signal:AbortSignal): Promise<{ ok: boolean; folder?: string; error?: string }> {

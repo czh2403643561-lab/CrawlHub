@@ -546,12 +546,23 @@
     manifest.download_finished_at = (/* @__PURE__ */ new Date()).toISOString();
     archiveFiles.push({ path: `${rootName}/manifest.json`, bytes: new TextEncoder().encode(JSON.stringify(manifest, null, 2)) });
     let archiveError;
+    let clipboardWarning;
     try {
       signal.throwIfAborted();
       const archiveUrl = bytesToDataUrl(createZipArchive(archiveFiles), "application/zip");
       const downloadId = await chrome.downloads.download({ url: archiveUrl, filename: zipPath, conflictAction: "uniquify", saveAs: false });
       const downloadResult = await waitForDownload(downloadId, signal);
       if (!downloadResult.ok) archiveError = downloadResult.error ?? "ZIP download failed.";
+      else {
+        try {
+          const [file] = await chrome.downloads.search({ id: downloadId });
+          if (!file?.filename || !file.exists) throw Error();
+          const reply = await chrome.runtime.sendNativeMessage("com.crawlhub.clipboard", { path: file.filename });
+          if (!reply?.ok) throw Error();
+        } catch {
+          clipboardWarning = "ZIP 已保存，文件未复制，请安装本机剪贴板组件或在资源管理器复制";
+        }
+      }
     } catch (error2) {
       archiveError = error2 instanceof Error ? error2.message : "ZIP creation failed.";
     }
@@ -567,7 +578,7 @@
       error
     };
     notify(result);
-    return { ok: !archiveError && failed.length === 0, folder: zipPath, error };
+    return { ok: !archiveError && failed.length === 0, folder: zipPath, error, clipboardWarning };
   }
   async function downloadImages(snapshot, selectedIds, task, quick, signal) {
     const rootName = productFolder(snapshot).split("/").at(-1) ?? `${snapshot.offer_id}_product`;

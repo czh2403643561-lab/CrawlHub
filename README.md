@@ -1,6 +1,8 @@
 # CrawlHub - AI 页面结构分析与数据采集助手
 
-## 0.3.6 商品素材侧栏
+## 0.3.7 商品素材侧栏
+
+Agent 素材包下载完成后，自动将实际 ZIP 文件放入 Windows 剪贴板。首次使用需安装本机组件。在扩展管理页找到 CrawlHub 的扩展 ID，在 PowerShell 中运行 `& ".\native\install.ps1" -ExtensionId 扩展ID`（在插件目录执行）。脚本使用 Windows 自带 .NET 编译组件，并为当前用户注册 Chrome、Edge 和 Chromium 的本机消息服务。重新加载扩展后生效。卸载运行 `native/uninstall.ps1`。未安装或复制失败时 ZIP 仍保留，并显示提示。目标聊天框需支持粘贴 ZIP 附件。
 
 加载含 manifest.json 的目录，支持 Chrome 116+ 的侧栏 API。保留原安装位置和扩展 ID，勿卸载旧扩展。重载后刷新已开的网页。新增侧栏、Amazon UK 与拼多多及相关图片域权限。若浏览器没有侧栏能力，工具栏回退原网页工具。
 
