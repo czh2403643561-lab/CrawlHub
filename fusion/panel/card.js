@@ -1,4 +1,3 @@
-import { reviewReason } from "../filter";
 const ink = "#15283f",
   blue = "#105bb7",
   muted = "#50667c",
@@ -7,23 +6,33 @@ const url = (a) => a.resolved_url || a.source_url;
 const unique = (values) => [...new Set(values.filter(Boolean))];
 
 // Keep thumbnails, not dozens of full-resolution SKU images, in the layout pass.
-function loadPhoto(src, limit, timeout) {
+function loadPhoto(src, limit, timeout, detail) {
   return new Promise((resolve) => {
     const image = new Image();
     function finish() {
       clearTimeout(timer);
       image.onload = image.onerror = null;
-      if (!image.naturalWidth || !image.naturalHeight) return resolve(null);
+      if (!image.complete || !image.naturalWidth || !image.naturalHeight)
+        return resolve(null);
       const scale = Math.min(
         1,
-        limit / Math.max(image.naturalWidth, image.naturalHeight),
+        limit /
+          (detail
+            ? image.naturalWidth
+            : Math.max(image.naturalWidth, image.naturalHeight)),
+        8192 / image.naturalHeight,
       );
       const c = document.createElement("canvas");
       c.width = Math.max(1, Math.round(image.naturalWidth * scale));
       c.height = Math.max(1, Math.round(image.naturalHeight * scale));
       const ctx = c.getContext("2d");
       if (!ctx) return resolve(null);
-      ctx.drawImage(image, 0, 0, c.width, c.height);
+      ctx.imageSmoothingQuality = "high";
+      try {
+        ctx.drawImage(image, 0, 0, c.width, c.height);
+      } catch {
+        return resolve(null);
+      }
       resolve(c);
     }
     const timer = setTimeout(finish, timeout);
@@ -94,8 +103,8 @@ function layout(s, photos, tiles, rows, compact) {
     draw("页面价  " + price, 1120, 19, 715, 37, blue, true) + 10,
   );
   y = draw(s.title_cn, 42, y, 1796, 43, ink, true) + 20;
-  const imageH = compact ? 216 : rows.length > 10 ? 282 : 360;
-  const pw = 1796 / tiles.length;
+  const imageH = !tiles.length ? 0 : compact ? 180 : 244;
+  const pw = 1796 / Math.max(1, tiles.length);
   tiles.forEach((u, i) => photo(u, 42 + i * pw, y, pw - 8, imageH));
   y += imageH + 15;
   const relevant = attributes.filter(
@@ -227,31 +236,104 @@ function layout(s, photos, tiles, rows, compact) {
   return c;
 }
 
+// Keep neighbouring slices of a seller's long poster together. Read each
+// column from top to bottom, then continue in the column to its right.
+function withDetails(header, images, count, slots) {
+  const cols = Math.min(images.length, slots);
+  const gap = 14;
+  const w = Math.floor((1796 - gap * (slots - 1)) / slots);
+  const start = Math.round((width - cols * w - (cols - 1) * gap) / 2);
+  const heights = images.map((img) =>
+    Math.max(1, Math.round((img.height * w) / img.width)),
+  );
+  let remaining = heights.reduce((a, b) => a + b, 0);
+  const placements = [];
+  let i = 0,
+    bottom = 0;
+  for (let col = 0; col < cols; col++) {
+    const target = remaining / (cols - col);
+    let y = 0;
+    do {
+      placements.push([images[i], start + col * (w + gap), y, w, heights[i]]);
+      y += heights[i++];
+    } while (
+      i < images.length - (cols - col - 1) &&
+      (col === cols - 1 || y + heights[i] / 2 <= target)
+    );
+    bottom = Math.max(bottom, y);
+    remaining -= y;
+  }
+  const top = header.height + 60;
+  if (top + bottom + 30 > 14000) return null;
+  const c = document.createElement("canvas");
+  c.width = width;
+  c.height = top + bottom + 30;
+  const ctx = c.getContext("2d");
+  ctx.fillStyle = "white";
+  ctx.fillRect(0, 0, width, c.height);
+  ctx.drawImage(header, 0, 0);
+  ctx.fillStyle = blue;
+  ctx.font = 'bold 34px "Microsoft YaHei",sans-serif';
+  ctx.fillText(
+    "商品详情   /   " +
+      images.length +
+      " / " +
+      count +
+      " 张" +
+      (cols > 1 ? "     ·     先向下，再向右" : ""),
+    42,
+    top - 20,
+  );
+  ctx.imageSmoothingQuality = "high";
+  for (const [image, x, y, w, h] of placements)
+    ctx.drawImage(image, x, top + y, w, h);
+  return c;
+}
+
+async function encode(header, images, count, isCurrent) {
+  for (
+    let cols = Math.min(images.length, 2);
+    cols <= (images.length ? 4 : 0);
+    cols++
+  ) {
+    if (!isCurrent()) throw Error("商品已切换");
+    const canvas = cols ? withDetails(header, images, count, cols) : header;
+    if (!canvas) continue;
+    const blob = await new Promise((resolve) =>
+      canvas.toBlob(resolve, "image/png"),
+    );
+    if (canvas !== header) canvas.width = 0;
+    if (blob && blob.size <= 18000000) return blob;
+  }
+  throw Error("详情图过多，无法清晰拼成一张，请用 Agent 素材包");
+}
+
 export async function makeCard(s, isCurrent, progress = () => {}) {
   if (!s.title_cn?.trim()) throw Error("缺少商品标题，请重新识别");
   const rows = s.planning?.variants?.rows || [];
   if (rows.length > 60) throw Error("规格过多，请用 Agent 素材包");
-  const main = unique(s.assets.main.map(url));
-  const detail = unique(
-    s.assets.detail.filter((a) => !reviewReason(a)).map(url),
-  ).filter((u) => !main.includes(u));
-  const candidates = unique([
-    ...main.slice(0, 3),
-    ...detail.slice(0, 2),
-    ...main.slice(3, 5),
-  ]).slice(0, 5);
-  const queue = unique([...candidates, ...rows.map((r) => r.image)]);
+  const candidates = unique(s.assets.main.map(url)).slice(0, 6);
+  const detail = unique(s.assets.detail.map(url));
+  const detailWidth = detail.length > 36 ? 590 : detail.length > 20 ? 790 : 896;
+  const queue = unique([...candidates, ...detail, ...rows.map((r) => r.image)]);
   const photos = new Map(),
     total = queue.length,
-    deadline = Date.now() + 4500;
+    deadline = Date.now() + Math.min(15000, 4500 + detail.length * 280);
+  let pixels = 0;
   async function worker() {
     while (queue.length && isCurrent() && Date.now() < deadline) {
       const u = queue.shift();
       const image = await loadPhoto(
         u,
-        candidates.includes(u) ? 680 : 200,
+        detail.includes(u) ? detailWidth : candidates.includes(u) ? 400 : 200,
         Math.max(1, deadline - Date.now()),
+        detail.includes(u),
       );
+      if (image) pixels += image.width * image.height;
+      if (pixels > 36000000) {
+        queue.length = 0;
+        throw Error("图片过多，请用 Agent 素材包");
+      }
       photos.set(u, image);
       progress("读取图片 " + photos.size + " / " + total);
     }
@@ -259,16 +341,15 @@ export async function makeCard(s, isCurrent, progress = () => {}) {
   await Promise.all(Array.from({ length: Math.min(6, total) }, worker));
   if (!isCurrent()) throw Error("商品已切换");
   const tiles = candidates.filter((u) => photos.get(u));
-  if (!tiles.length) throw Error("图片加载失败，请重试");
+  const images = detail.map((u) => photos.get(u)).filter(Boolean);
+  if (!tiles.length && !images.length) throw Error("图片加载失败，请重试");
   let canvas = layout(s, photos, tiles, rows, false);
   if (!canvas || canvas.height > 2048)
     canvas = layout(s, photos, tiles, rows, true);
   if (!canvas) throw Error("规格过多，请用 Agent 素材包");
-  const blob = await new Promise((resolve) =>
-    canvas.toBlob(resolve, "image/png"),
-  );
+  progress("拼接商品快照…");
+  const blob = await encode(canvas, images, detail.length, isCurrent);
   if (!isCurrent()) throw Error("商品已切换");
-  if (!blob || blob.size > 18000000) throw Error("快照过大，请用 Agent 素材包");
   const missing = [];
   if (!rows.length) missing.push("SKU 组合");
   else if (rows.some((r) => !photos.get(r.image))) missing.push("部分规格图");
@@ -276,7 +357,11 @@ export async function makeCard(s, isCurrent, progress = () => {}) {
   if (!s.planning?.attributes?.length) missing.push("属性");
   if (!s.planning?.pack?.length) missing.push("包装表");
   const skipped = [...photos.values()].filter((v) => !v).length + queue.length;
-  if (tiles.length < candidates.length) missing.push("部分图片");
+  if (!tiles.length || tiles.length < candidates.length)
+    missing.push("部分轮播图");
+  if (!detail.length) missing.push("详情图");
+  else if (images.length < detail.length)
+    missing.push("详情图 " + (detail.length - images.length) + " 张");
   return {
     blob,
     skipped,

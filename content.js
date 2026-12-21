@@ -147,7 +147,7 @@ else injectReconnectPanel();
           canvas.height = bitmap.height;
           canvas.getContext("2d").drawImage(bitmap, 0, 0);
           canvas.style.cssText = "display:block;width:100%";
-          frame.style.width = "clamp(800px," + (89 * bitmap.width / bitmap.height) + "vh,1160px)";
+          frame.style.width = "clamp(1080px," + (89 * bitmap.width / bitmap.height) + "vh,1160px)";
           frame.append(canvas);
           document.documentElement.append(host);
         } finally {

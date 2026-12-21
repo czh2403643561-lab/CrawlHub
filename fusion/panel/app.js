@@ -569,7 +569,7 @@ export function startPanel(root, dock) {
     }
   }
   function cardPhotos(x) {
-    return x.lists.main.slice(0, 6);
+    return [...x.s.assets.main.slice(0, 6), ...x.s.assets.detail];
   }
   function showCardState(x) {
     const el = $("cardStatus");
