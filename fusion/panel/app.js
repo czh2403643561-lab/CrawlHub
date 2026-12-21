@@ -1,3 +1,4 @@
+import { bindSnapshot } from "./preview";
 import { reviewReason } from "../filter";
 import { makeCard } from "./card";
 import * as lib from "./library";
@@ -415,7 +416,7 @@ export function startPanel(root, dock) {
         "</footer>"
       );
     return `<footer class="offer-actions">${spread(row(count + link("all", "全选常规")) + link("options", "按商品建文件夹"))}
- ${row(B("card", copying ? "生成中…" : "复制商品快照", "outline", false, "复制商品快照") + btn("direct", "快速取图") + B("zip", "Agent 素材包", "outline"))}
+ ${row(B("card", copying ? "生成中…" : "复制商品快照", "outline") + btn("direct", "快速取图") + B("zip", "Agent 素材包", "outline"))}
  <small id="cardStatus" role="status"></small></footer>`;
   }
   function updateSelection(x) {
@@ -462,7 +463,9 @@ export function startPanel(root, dock) {
     action("options").disabled = copying || !!task || !(ali ? n : x.picks.size);
     if (action("archive")) action("archive").disabled = saving || !x.picks.size;
   }
+  let hideSnapshot;
   function render(reset = false) {
+    hideSnapshot?.();
     let pos = reset ? 0 : $("scroll")?.scrollTop,
       inner = $("inner")?.scrollTop;
     let x = tab === "tasks" ? job : tab === "product" ? snap : null;
@@ -477,6 +480,14 @@ export function startPanel(root, dock) {
     $("side").innerHTML =
       `<header><div class="brand row">${logo}CrawlHub</div>${row((dock ? icon("native", "panel", "打开浏览器侧栏") : "") + icon("refresh", "refresh", "刷新当前商品", loading) + icon("settings", "gear", "偏好设置") + icon("min", "minus", "关闭侧栏"), "row squeeze")}</header><div class="nav">${nav.map(([a, k, t]) => B("tab:" + a, I(k) + t + (a === "tasks" && jobs.length ? '<span class="count">' + jobs.length + "</span>" : ""), a === tab ? "active" : "")).join("")}</div><div id="scroll" class="scroll"><div class="stack">${tab === "product" || x ? product(x) : tab === "tasks" ? queue() : tools()}</div></div>${x ? footer(x) : ""}${modal()}<div id="msg" aria-live="polite"></div>`;
     updateSelection(x);
+    const button = root.querySelector('[data-a="card"]');
+    if (button)
+      hideSnapshot = bindSnapshot(
+        button,
+        () => prepare(x).promise,
+        current,
+        dock,
+      );
     $("scroll").scrollTop = pos || 0;
     if ($("inner")) $("inner").scrollTop = inner || 0;
     if (sheet)
@@ -523,7 +534,11 @@ export function startPanel(root, dock) {
         ? await dock.get(manual)
         : await send("GET_SNAPSHOT", { tabId: p.id, force: manual });
       const now = await current();
-      if (seq !== sequence || now.id !== p.id || !sameProduct(p.url, now.url))
+      if (
+        seq !== sequence ||
+        (!(isAli(p.url) && !isAli(now.url)) &&
+          (now.id !== p.id || !sameProduct(p.url, now.url)))
+      )
         return;
       const s = res?.snapshot;
       if (!s?.offer_id || (!s.assets.main.length && !s.assets.detail.length))
@@ -533,6 +548,11 @@ export function startPanel(root, dock) {
         (isAli(p.url) && offerKey(p.url) !== "/offer/" + s.offer_id + ".html")
       )
         throw Error("页面已更换，请重新识别");
+      page = p;
+      if (!isAli(p.url)) {
+        nativePort?.disconnect();
+        nativePort = null;
+      }
       snap = model(s, res.selected);
       snap.tabId = p.id;
       snap.cardState = res.cardState;
@@ -977,8 +997,16 @@ export function startPanel(root, dock) {
       p = await current();
     if (id !== revision || !p) return;
     const same = page.id === p.id && sameProduct(page.url, p.url);
-    if (same && !first && !attached) return;
+    if (same && !first && !attached && (!isAli(p.url) || nativePort || loading))
+      return;
     if (!p.url && p.status === "loading") return;
+    // Keep the source tab and its in-flight capture while viewing ordinary pages.
+    if (
+      !dock &&
+      !isAli(p.url) &&
+      (snap?.s.platform === "1688" || (loading && isAli(page.url)))
+    )
+      return;
     if (isAli(p.url) && !dock) {
       if (!nativePort || !same || attached) {
         const old = nativePort;
@@ -1023,7 +1051,10 @@ export function startPanel(root, dock) {
     render();
   }
   if (!dock) {
-    chrome.tabs.onActivated.addListener(() => sync().catch(error));
+    chrome.tabs.onActivated.addListener(() => {
+      hideSnapshot?.();
+      sync().catch(error);
+    });
     chrome.tabs.onUpdated.addListener((id, change) => {
       if (change.url || change.status === "complete") sync().catch(error);
     });

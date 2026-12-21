@@ -740,6 +740,88 @@
     };
   }
 
+  // fusion/panel/preview.js
+  function bindSnapshot(button, getCard, current, dock) {
+    let session, timer;
+    function hide() {
+      clearTimeout(timer);
+      const last = session;
+      session = null;
+      last?.close?.();
+      window.removeEventListener("blur", hide);
+      window.removeEventListener("pagehide", hide);
+    }
+    async function show() {
+      if (button.disabled || !button.isConnected) return;
+      const token = session = {};
+      window.addEventListener("blur", hide);
+      window.addEventListener("pagehide", hide);
+      const side = button.closest("aside");
+      function local(text, blob) {
+        if (session !== token) return;
+        const box2 = document.createElement("div");
+        const bottom = side.getBoundingClientRect().bottom - button.getBoundingClientRect().top + 6;
+        box2.style.cssText = "position:absolute;z-index:3;left:6px;right:6px;bottom:" + bottom + "px;max-height:calc(100% - " + (bottom + 10) + "px);background:white;overflow:auto;border-radius:12px;box-shadow:0 3px 25px #14233c40;text-align:center;line-height:3";
+        const img = new Image();
+        if (blob) {
+          img.src = URL.createObjectURL(blob);
+          img.style.cssText = "display:block;width:100%;height:auto";
+          box2.append(img);
+        } else box2.textContent = text;
+        side.append(box2);
+        token.close = () => {
+          box2.remove();
+          if (blob) URL.revokeObjectURL(img.src);
+        };
+        token.scroll = (dy) => box2.scrollTop += dy;
+      }
+      try {
+        const [{ blob }, target] = await Promise.all([getCard(), current()]);
+        if (session !== token) return;
+        if (dock) {
+          const reserved = window.innerWidth - side.getBoundingClientRect().left;
+          if (window.innerWidth - reserved < 360) return local("", blob);
+          const view = globalThis.crawlHubPreview(reserved);
+          token.close = view.close;
+          token.scroll = view.scroll;
+          await view.show(blob);
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (session !== token) return;
+          const port = chrome.tabs.connect(target.id, {
+            name: "hub-snapshot-preview",
+            frameId: 0
+          });
+          token.close = () => port.disconnect();
+          port.onDisconnect.addListener(() => {
+            void chrome.runtime.lastError;
+            local("", blob);
+          });
+          token.scroll = (dy) => port.postMessage({ dy });
+          port.postMessage({ png: reader.result.split(",")[1] });
+        };
+        reader.onerror = () => local("", blob);
+        reader.readAsDataURL(blob);
+      } catch (e) {
+        local(e.message || "预览失败");
+      }
+    }
+    button.onmouseenter = () => {
+      hide();
+      timer = setTimeout(show, 160);
+    };
+    button.onmouseleave = hide;
+    button.onclick = hide;
+    button.onwheel = (e) => {
+      if (!session?.scroll || e.ctrlKey) return;
+      e.preventDefault();
+      session.scroll(e.deltaY);
+    };
+    return hide;
+  }
+
   // fusion/filter.ts
   function reviewReason({ width: w, height: h }) {
     if (!w || !h) return "尺寸未知";
@@ -1567,7 +1649,7 @@
       if (x.s.platform !== "1688")
         return "<footer>" + row(count + link("all", "全选")) + btn("options", I("save") + "下载已选") + "</footer>";
       return `<footer class="offer-actions">${spread(row(count + link("all", "全选常规")) + link("options", "按商品建文件夹"))}
- ${row(B("card", copying ? "生成中…" : "复制商品快照", "outline", false, "复制商品快照") + btn("direct", "快速取图") + B("zip", "Agent 素材包", "outline"))}
+ ${row(B("card", copying ? "生成中…" : "复制商品快照", "outline") + btn("direct", "快速取图") + B("zip", "Agent 素材包", "outline"))}
  <small id="cardStatus" role="status"></small></footer>`;
     }
     function updateSelection(x) {
@@ -1604,7 +1686,9 @@
       action2("options").disabled = copying || !!task || !(ali ? n : x.picks.size);
       if (action2("archive")) action2("archive").disabled = saving || !x.picks.size;
     }
+    let hideSnapshot;
     function render(reset = false) {
+      hideSnapshot?.();
       let pos = reset ? 0 : $("scroll")?.scrollTop, inner = $("inner")?.scrollTop;
       let x = tab === "tasks" ? job : tab === "product" ? snap : null;
       const nav = dock ? [] : [
@@ -1615,6 +1699,14 @@
       ];
       $("side").innerHTML = `<header><div class="brand row">${logo}CrawlHub</div>${row((dock ? icon("native", "panel", "打开浏览器侧栏") : "") + icon("refresh", "refresh", "刷新当前商品", loading) + icon("settings", "gear", "偏好设置") + icon("min", "minus", "关闭侧栏"), "row squeeze")}</header><div class="nav">${nav.map(([a, k, t]) => B("tab:" + a, I(k) + t + (a === "tasks" && jobs.length ? '<span class="count">' + jobs.length + "</span>" : ""), a === tab ? "active" : "")).join("")}</div><div id="scroll" class="scroll"><div class="stack">${tab === "product" || x ? product(x) : tab === "tasks" ? queue() : tools()}</div></div>${x ? footer(x) : ""}${modal()}<div id="msg" aria-live="polite"></div>`;
       updateSelection(x);
+      const button = root.querySelector('[data-a="card"]');
+      if (button)
+        hideSnapshot = bindSnapshot(
+          button,
+          () => prepare(x).promise,
+          current,
+          dock
+        );
       $("scroll").scrollTop = pos || 0;
       if ($("inner")) $("inner").scrollTop = inner || 0;
       if (sheet)
@@ -1653,13 +1745,18 @@
       try {
         const res = dock ? await dock.get(manual) : await send("GET_SNAPSHOT", { tabId: p.id, force: manual });
         const now = await current();
-        if (seq !== sequence || now.id !== p.id || !sameProduct(p.url, now.url))
+        if (seq !== sequence || !(isAli(p.url) && !isAli(now.url)) && (now.id !== p.id || !sameProduct(p.url, now.url)))
           return;
         const s = res?.snapshot;
         if (!s?.offer_id || !s.assets.main.length && !s.assets.detail.length)
           throw Error(res?.error || "未识别到图片，请展开详情后重试");
         if (!sameProduct(s.source_url, p.url) || isAli(p.url) && offerKey(p.url) !== "/offer/" + s.offer_id + ".html")
           throw Error("页面已更换，请重新识别");
+        page = p;
+        if (!isAli(p.url)) {
+          nativePort?.disconnect();
+          nativePort = null;
+        }
         snap = model(s, res.selected);
         snap.tabId = p.id;
         snap.cardState = res.cardState;
@@ -2067,8 +2164,11 @@
       const id = ++revision, p = await current();
       if (id !== revision || !p) return;
       const same = page.id === p.id && sameProduct(page.url, p.url);
-      if (same && !first && !attached) return;
+      if (same && !first && !attached && (!isAli(p.url) || nativePort || loading))
+        return;
       if (!p.url && p.status === "loading") return;
+      if (!dock && !isAli(p.url) && (snap?.s.platform === "1688" || loading && isAli(page.url)))
+        return;
       if (isAli(p.url) && !dock) {
         if (!nativePort || !same || attached) {
           const old = nativePort;
@@ -2112,7 +2212,10 @@
       render();
     }
     if (!dock) {
-      chrome.tabs.onActivated.addListener(() => sync().catch(error));
+      chrome.tabs.onActivated.addListener(() => {
+        hideSnapshot?.();
+        sync().catch(error);
+      });
       chrome.tabs.onUpdated.addListener((id, change) => {
         if (change.url || change.status === "complete") sync().catch(error);
       });

@@ -117,3 +117,58 @@ if (document.readyState === "loading") document.addEventListener("DOMContentLoad
 else injectReconnectPanel();
 
 })();
+// The preview stays in the extension's isolated world. Only a canvas is
+// mounted inside a closed shadow root, never a URL or product markup.
+(() => {
+  function openPreview(reserved = 0) {
+    const host = document.createElement("div");
+    host.id = "crawlhub-snapshot-preview";
+    host.style.cssText = "all:initial!important;position:fixed!important;inset:0 " + reserved + "px 0 0!important;z-index:2147483646!important;pointer-events:none!important";
+    const shadow = host.attachShadow({mode:"closed"});
+    const frame = document.createElement("div");
+    frame.style.cssText = "position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);max-width:96%;max-height:92%;overflow:auto;scrollbar-width:thin;border-radius:12px;box-shadow:0 6px 40px #13294a42,0 0 0 1px #12264016;background:white";
+    shadow.append(frame);
+    let closed = false;
+    function close() {
+      closed = true;
+      host.remove();
+      window.removeEventListener("pagehide", close);
+    }
+    window.addEventListener("pagehide", close);
+    return {
+      close,
+      scroll: dy => frame.scrollTop += dy,
+      async show(blob) {
+        const bitmap = await createImageBitmap(blob);
+        try {
+          if (closed) return;
+          const canvas = document.createElement("canvas");
+          canvas.width = bitmap.width;
+          canvas.height = bitmap.height;
+          canvas.getContext("2d").drawImage(bitmap, 0, 0);
+          canvas.style.cssText = "display:block;width:100%";
+          frame.style.width = "clamp(800px," + (89 * bitmap.width / bitmap.height) + "vh,1160px)";
+          frame.append(canvas);
+          document.documentElement.append(host);
+        } finally {
+          bitmap.close();
+        }
+      }
+    };
+  }
+  globalThis.crawlHubPreview = openPreview;
+  chrome.runtime.onConnect.addListener(port => {
+    if (port.name !== "hub-snapshot-preview" || port.sender?.url !== chrome.runtime.getURL("panel.html")) return;
+    const view = openPreview();
+    port.onDisconnect.addListener(view.close);
+    port.onMessage.addListener(msg => {
+      if (msg.png) {
+        const bytes = Uint8Array.from(atob(msg.png), c => c.charCodeAt(0));
+        view.show(new Blob([bytes], {type:"image/png"})).catch(() => {
+          view.close();
+          port.disconnect();
+        });
+      } else view.scroll(msg.dy);
+    });
+  });
+})();
